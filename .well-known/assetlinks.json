@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "cl.climatres.terreno",
+        "sha256_cert_fingerprints": ["C3:4F:AC:A4:2B:C8:F5:95:45:6B:D5:9C:8E:75:65:EF:7B:F3:29:9B:E5:DE:64:72:4B:E9:20:19:E5:B2:58:EC"]
+      }
+    }]
