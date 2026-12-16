@@ -1788,16 +1788,18 @@
     }
 
     // =========================================================================
-    // 7. FOTOS (1280 px JPEG) Y FIRMAS
+    // 7. FOTOS (1024 px JPEG) Y FIRMAS
     // =========================================================================
-    function compressImageFile(file, maxWidth = 1280, quality = 0.78) {
+    function compressImageFile(file, maxWidth = 1024, quality = 0.74) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = ev => {
           const img = new Image();
           img.onload = () => {
             let w = img.width, h = img.height;
-            if (w > maxWidth) { h = Math.round((h * maxWidth) / w); w = maxWidth; }
+            // El lado más largo queda en maxWidth (sirve igual para fotos verticales u horizontales)
+            const lado = Math.max(w, h);
+            if (lado > maxWidth) { w = Math.round((w * maxWidth) / lado); h = Math.round((h * maxWidth) / lado); }
             const canvas = document.createElement('canvas');
             canvas.width = w; canvas.height = h;
             canvas.getContext('2d').drawImage(img, 0, 0, w, h);
@@ -1827,7 +1829,7 @@
       showMobToast(`Optimizando ${batch.length} fotografía(s)…`, 'info');
       for (const f of batch) {
         try {
-          const dataUrl = await compressImageFile(f, 1280, 0.78);
+          const dataUrl = await compressImageFile(f, 1024, 0.74);
           appState.draftPhotos.push({ id: randomHex(6), dataUrl, qkey, question });
         } catch (err) {
           console.error('Error comprimiendo imagen:', err);
@@ -2235,7 +2237,7 @@
     async function uploadEvidenceForRecord(record, onStep) {
       if (evidenceMode === 'legacy') return 'legacy';
       const items = pendingEvidence(record);
-      for (const x of items) {
+      const subirUna = async x => {
         const data = await postToServer({
           action: 'uploadEvidence',
           checklistId: record.id,
@@ -2253,16 +2255,24 @@
           evidenceMode = 'refs';
           await C3OfflineDB.set('c3_outbox_queue', appState.outboxQueue); // guarda el avance
           onStep && onStep();
-        } else if (evidenceMode === 'auto') {
+          return 'ok';
+        }
+        if (evidenceMode === 'auto') {
           // Codigo.gs aún no tiene 'uploadEvidence': se usa el envío antiguo.
           evidenceMode = 'legacy';
           console.warn('Servidor sin uploadEvidence; se usa envío antiguo.', data);
           return 'legacy';
-        } else {
-          throw new Error((data && data.error) || 'No se pudo subir una evidencia');
         }
-      }
-      return evidenceMode === 'legacy' ? 'legacy' : 'refs';
+        throw new Error((data && data.error) || 'No se pudo subir una evidencia');
+      };
+      if (!items.length) return evidenceMode === 'legacy' ? 'legacy' : 'refs';
+      // La primera va sola (crea la carpeta del informe en Drive); el resto, de a 3 en paralelo.
+      if (await subirUna(items[0]) === 'legacy') return 'legacy';
+      const resto = items.slice(1);
+      let k = 0;
+      const trabajador = async () => { while (k < resto.length) { const x = resto[k++]; await subirUna(x); } };
+      await Promise.all([trabajador(), trabajador(), trabajador()]);
+      return 'refs';
     }
 
     function recordForServer(record, mode) {
@@ -2497,6 +2507,13 @@
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre;
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
     }
+    const NOTA_PREVENTIVO = 'Los trabajos descritos en este documento están basados en normas técnicas, recomendaciones de fabricantes y la experiencia practica de Climatres. Sin embargo, el técnico a cargo podrá complementar, ajustar o priorizar tareas según las condiciones reales del equipo, su entorno y el criterio profesional en terreno, siempre asegurando la continuidad operativa y la seguridad de las personas y activos involucrados.';
+    // Preventivo: en el informe solo van las actividades marcadas "Realizado" (y los textos descriptivos con contenido).
+    function esRealizadoPreventivo(w) {
+      if (!w) return false;
+      if (w.type === 'Texto descriptivo') return String(w.answer || '').trim().length > 0;
+      return String(w.answer || (w.realizado ? 'Realizado' : '')).trim().toLowerCase() === 'realizado';
+    }
     async function descargarInformePDF(chkId) {
       const c = appState.checklistHistory.find(x => x.id === chkId); if (!c) return;
       try {
@@ -2515,7 +2532,7 @@
             ['Checklist', `${c.checklistName} (${c.classification || '-'})`], ['Técnico', c.technician || '-'], ['Fecha', c.date], ['Estado de visado', c.visado || 'Pendiente']] });
         y = sec(doc.lastAutoTable.finalY + 8, 'Área 2 · Detalle del trabajo');
         doc.autoTable({ startY: y, theme: 'grid', headStyles: cab, styles: { fontSize: 8.5, cellPadding: 1.8 }, columnStyles: { 1: { cellWidth: 70 } },
-          head: [['Actividad', 'Respuesta']], body: (c.workItems || []).map(w => [w.question, w.answer || (w.realizado ? 'Realizado' : '—')]) });
+          head: [['Actividad', 'Respuesta']], body: (c.workItems || []).filter(w => c.classification !== 'Preventivo' || esRealizadoPreventivo(w)).map(w => [w.question, w.answer || (w.realizado ? 'Realizado' : '—')]) });
         y = doc.lastAutoTable.finalY + 6;
         doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); doc.text('Observaciones:', 14, y);
         doc.setFont('helvetica', 'normal'); const obs = doc.splitTextToSize(c.obs || '—', 182); doc.text(obs, 14, y + 4.5);
@@ -2531,13 +2548,19 @@
         if (fotos.length) {
           if (y > H - 70) { doc.addPage(); y = 20; }
           y = sec(y, 'Registro fotográfico'); y += 2; let x = 14;
-          for (const f of fotos) { if (x > 150) { x = 14; y += 47; } if (y > H - 60) { doc.addPage(); y = 20; x = 14; } try { doc.addImage(f.dataUrl, 'JPEG', x, y, 58, 43); } catch (e) {} x += 62; }
+          for (const f of fotos) { if (x > 150) { x = 14; y += 47; } if (y > H - 60) { doc.addPage(); y = 20; x = 14; } try { const pr = doc.getImageProperties(f.dataUrl); const k = Math.min(58 / pr.width, 43 / pr.height); const iw = pr.width * k, ih = pr.height * k; doc.addImage(f.dataUrl, 'JPEG', x + (58 - iw) / 2, y + (43 - ih) / 2, iw, ih); } catch (e) {} x += 62; }
           y += 50;
         }
         if (firmas.length) {
           if (y > H - 50) { doc.addPage(); y = 20; }
           y = sec(y, 'Firmas'); y += 2; let x = 14;
-          for (const f of firmas) { try { doc.addImage(f.dataUrl, 'PNG', x, y, 55, 22); } catch (e) {} doc.setFontSize(8); doc.text(f.name || '', x, y + 26); x += 62; }
+          for (const f of firmas) { try { const pr = doc.getImageProperties(f.dataUrl); const k = Math.min(55 / pr.width, 22 / pr.height); const iw = pr.width * k, ih = pr.height * k; doc.addImage(f.dataUrl, 'PNG', x + (55 - iw) / 2, y + (22 - ih) / 2, iw, ih); } catch (e) {} doc.setFontSize(8); doc.text(f.name || '', x, y + 26); x += 62; }
+          y += 30;
+        }
+        if (c.classification === 'Preventivo') {
+          const nota = doc.splitTextToSize(NOTA_PREVENTIVO, 182);
+          if (y > H - 20 - nota.length * 3.6) { doc.addPage(); y = 20; }
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(90, 101, 125); doc.text(nota, 14, y + 4); doc.setTextColor(11, 19, 43);
         }
         piePDF(doc);
         await guardarPDF(doc, `Informe ${c.id}.pdf`);
