@@ -31,6 +31,12 @@
   <script src="html5-qrcode.min.js" defer></script>
   <script src="jspdf.umd.min.js" defer></script>
   <script src="jspdf.plugin.autotable.min.js" defer></script>
+  <style>
+    /* iPhone (Safari): los campos de fecha tienen un ancho mínimo propio y se salían de la tarjeta */
+    input[type=date] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; text-align: left; }
+    input[type=date]::-webkit-date-and-time-value { text-align: left; }
+    label:has(> input[type=date]) { min-width: 0; display: block; }
+  </style>
 </head>
 <body class="min-h-full bg-c3-bg text-c3-text font-sans antialiased">
 
@@ -450,10 +456,12 @@
         <div class="bg-c3-surface border border-c3-border rounded-xl p-3 space-y-2">
           <div class="relative">
             <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-c3-text2 text-sm"></i>
-            <input type="search" id="hist-buscar" oninput="renderHistorialLista()" placeholder="Buscar por código, folio o checklist" class="w-full h-11 pl-10 pr-3 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text placeholder:text-c3-text2/60 focus:outline-none focus:border-c3-action">
+            <input type="search" id="hist-buscar" oninput="renderHistorialLista()" placeholder="Código o folio" style="padding-right:118px" class="w-full h-11 pl-10 pr-3 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text placeholder:text-c3-text2/60 focus:outline-none focus:border-c3-action">
+            <button type="button" onclick="abrirEscanerHistorial()" aria-label="Escanear QR del equipo" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); height:36px; padding:0 11px; border-radius:9px; display:inline-flex; align-items:center; gap:6px; font-size:13px;" class="bg-c3-action active:bg-c3-pressed text-white font-bold"><i class="fa-solid fa-qrcode"></i>Escanear</button>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <select id="hist-f-cliente" onchange="histFiltro('cliente')" aria-label="Cliente" class="h-11 px-2.5 bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text focus:outline-none focus:border-c3-action min-w-0 w-full col-span-2"></select>
+            <select id="hist-f-tecnico" onchange="histFiltro('tecnico')" aria-label="Técnico" class="hidden h-11 px-2.5 bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text focus:outline-none focus:border-c3-action min-w-0 w-full"></select>
             <select id="hist-f-ubicacion" onchange="histFiltro('ubicacion')" aria-label="Ubicación" class="h-11 px-2.5 bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text focus:outline-none focus:border-c3-action min-w-0 w-full"></select>
             <select id="hist-f-zona" onchange="histFiltro('zona')" aria-label="Zona" class="h-11 px-2.5 bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text focus:outline-none focus:border-c3-action min-w-0 w-full"></select>
             <select id="filter-historial-estado" onchange="renderHistorialLista()" aria-label="Estado" class="h-11 px-2.5 bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text focus:outline-none focus:border-c3-action min-w-0 w-full">
@@ -472,6 +480,17 @@
           </div>
         </div>
         <div id="historial-cards-list" class="space-y-2.5"></div>
+        <div id="hist-scan-modal" class="hidden" style="position:fixed; inset:0; z-index:60; background:rgba(5,10,48,.85); padding:20px; display:none; align-items:center; justify-content:center;">
+          <div class="bg-c3-surface rounded-xl p-4 space-y-3 w-full max-w-md">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-base font-bold">Escanear QR del equipo</h3>
+              <button type="button" onclick="cerrarEscanerHistorial()" aria-label="Cerrar" class="h-10 w-10 rounded-xl text-c3-text2"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <div id="hist-qr-reader" class="w-full" style="border-radius:12px; overflow:hidden; background:#0B132B; min-height:220px;"></div>
+            <p class="text-[13px] text-c3-text2">Apunta la cámara a la etiqueta QR. Se mostrarán los informes de ese equipo.</p>
+            <button type="button" onclick="cerrarEscanerHistorial()" class="w-full h-11 border border-c3-border bg-c3-surface text-c3-text font-semibold text-sm rounded-xl">Cancelar</button>
+          </div>
+        </div>
       </section>
 
       <!-- =================================================================== -->
@@ -1185,7 +1204,7 @@
     }
 
     function refreshHomeBadgesAndCounts() {
-      const rejectedCount = appState.checklistHistory.filter(c => c.visado === 'Rechazado').length;
+      const rejectedCount = appState.checklistHistory.filter(c => c.visado === 'Rechazado' && esInformeMio(c)).length;
       const openOrdersCount = appState.ganttCorrectivos.filter(o => o.estado !== 'Cerrado').length;
       const outboxCount = appState.outboxQueue.length;
 
@@ -2372,7 +2391,51 @@
     // 10. HISTORIAL, VISTA PREVIA Y ÓRDENES
     // =========================================================================
     // ---- Historial: filtros por cliente, ubicación, zona, estado, tipo y fechas ----
-    const histF = { cliente: '', ubicacion: '', zona: '' };
+    const histF = { cliente: '', ubicacion: '', zona: '', tecnico: '' };
+    let histEquipo = '';           // código leído con el QR (búsqueda exacta)
+    let histScanner = null, histScanActivo = false;
+
+    // Supervisor y Administrador ven el historial de todos los técnicos.
+    function veHistorialDeTodos() { const r = appState.currentUser?.rol; return r === 'Supervisor' || r === 'Administrador'; }
+    function esInformeMio(c) { return !c.technician || c.technician === appState.currentUser?.nombre; }
+
+    async function abrirEscanerHistorial() {
+      if (typeof Html5Qrcode === 'undefined') { showMobToast('El lector QR no está disponible. Escribe el código del equipo en el buscador.', 'warning'); return; }
+      const modal = document.getElementById('hist-scan-modal');
+      modal.classList.remove('hidden'); modal.style.display = 'flex';
+      try {
+        histScanner = new Html5Qrcode('hist-qr-reader');
+        await histScanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 220, height: 220 } }, texto => {
+          const code = String(texto || '').trim().toUpperCase();
+          if (navigator.vibrate) navigator.vibrate(120);
+          cerrarEscanerHistorial();
+          buscarHistorialPorEquipo(code);
+        }, () => {});
+        histScanActivo = true;
+      } catch (e) {
+        cerrarEscanerHistorial();
+        showMobToast('No se pudo abrir la cámara. Revisa los permisos o escribe el código en el buscador.', 'warning');
+      }
+    }
+    async function cerrarEscanerHistorial() {
+      const modal = document.getElementById('hist-scan-modal');
+      if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
+      if (histScanner && histScanActivo) { try { await histScanner.stop(); histScanner.clear(); } catch (e) {} }
+      histScanActivo = false;
+    }
+    function buscarHistorialPorEquipo(code) {
+      histEquipo = code;
+      histF.cliente = histF.ubicacion = histF.zona = histF.tecnico = '';
+      ['hist-desde', 'hist-hasta'].forEach(id => { document.getElementById(id).value = ''; });
+      document.getElementById('filter-historial-estado').value = 'todos';
+      document.getElementById('hist-f-tipo').value = '';
+      document.getElementById('hist-buscar').value = code;
+      renderHistorialView();
+      const n = historialFiltrado().length;
+      const eq = appState.equipos.find(e => String(e.code).toUpperCase() === code);
+      if (n) showMobToast(`Equipo ${code}${eq ? ' · ' + [eq.tipo, eq.marca].filter(Boolean).join(' ') : ''}: ${n} informe${n === 1 ? '' : 's'}`, 'success');
+      else showMobToast(`El equipo ${code} no tiene informes en el historial del teléfono.`, 'warning');
+    }
     function datosLugar(c) {
       if (c.isExpress) return { cliente: c.expressData?.razonSocial || 'Cliente Express', ubicacion: c.expressData?.ubicacion || '', zona: '' };
       const eq = appState.equipos.find(e => e.code === c.equipCode) || {};
@@ -2386,11 +2449,12 @@
     function histFiltro(k) {
       histF[k] = document.getElementById('hist-f-' + k).value;
       if (k === 'cliente') { histF.ubicacion = ''; histF.zona = ''; }
+      if (k === 'tecnico') { renderHistorialLista(); return; }
       if (k === 'ubicacion') histF.zona = '';
       renderHistorialView();
     }
     function limpiarFiltrosHistorial() {
-      histF.cliente = histF.ubicacion = histF.zona = '';
+      histF.cliente = histF.ubicacion = histF.zona = histF.tecnico = ''; histEquipo = '';
       ['hist-buscar', 'hist-desde', 'hist-hasta'].forEach(id => { document.getElementById(id).value = ''; });
       document.getElementById('filter-historial-estado').value = 'todos';
       document.getElementById('hist-f-tipo').value = '';
@@ -2406,11 +2470,13 @@
         if (histF.cliente && l.cliente !== histF.cliente) return false;
         if (histF.ubicacion && l.ubicacion !== histF.ubicacion) return false;
         if (histF.zona && l.zona !== histF.zona) return false;
+        if (histF.tecnico && c.technician !== histF.tecnico) return false;
         if (est !== 'todos' && (c.visado || 'Pendiente') !== est) return false;
         if (tipo && c.classification !== tipo) return false;
         if (d1 && String(c.date) < d1) return false;
         if (d2 && String(c.date) > d2) return false;
-        if (q && ![c.id, c.equipCode, c.checklistName, l.cliente].some(x => String(x || '').toLowerCase().includes(q))) return false;
+        if (histEquipo && q === histEquipo.toLowerCase()) { if (String(c.equipCode || '').toLowerCase() !== q) return false; }
+        else if (q && ![c.id, c.equipCode, c.checklistName, l.cliente, c.technician].some(x => String(x || '').toLowerCase().includes(q))) return false;
         return true;
       }).sort((a, b) => String(b.date).localeCompare(String(a.date)));
     }
@@ -2423,12 +2489,17 @@
       llenarSelect('hist-f-zona', 'Zona', t2.map(x => x.l.zona), histF.zona);
       const tipoSel = document.getElementById('hist-f-tipo'), tipoAct = tipoSel.value;
       llenarSelect('hist-f-tipo', 'Todo tipo', appState.checklistHistory.map(c => c.classification), tipoAct);
+      const todosTec = veHistorialDeTodos();
+      const selTec = document.getElementById('hist-f-tecnico'), selCli = document.getElementById('hist-f-cliente');
+      selTec.classList.toggle('hidden', !todosTec);
+      selCli.classList.toggle('col-span-2', !todosTec);
+      if (todosTec) llenarSelect('hist-f-tecnico', 'Todos los técnicos', appState.checklistHistory.map(c => c.technician), histF.tecnico);
       renderHistorialLista();
     }
     function renderHistorialLista() {
       const list = historialFiltrado();
       const container = document.getElementById('historial-cards-list');
-      document.getElementById('hist-contador').innerText = `${list.length} informe${list.length === 1 ? '' : 's'}`;
+      document.getElementById('hist-contador').innerText = `${list.length} informe${list.length === 1 ? '' : 's'}` + (veHistorialDeTodos() && !histF.tecnico ? ' · todos los técnicos' : '');
 
       if (list.length === 0) {
         container.innerHTML = '<div class="p-8 text-center bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text2">No hay informes con estos filtros.</div>';
@@ -2451,6 +2522,7 @@
               </div>
             </div>
             <h4 class="text-[15px] font-semibold leading-snug">${esc(c.checklistName)}</h4>
+            ${veHistorialDeTodos() && c.technician ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-c3-soft text-c3-action text-[11px] font-bold"><i class="fa-solid fa-user-gear"></i>${esc(c.technician)}${esInformeMio(c) ? ' (tú)' : ''}</span>` : ''}
             <p class="text-[13px] text-c3-text2">${esc(l.cliente)}${l.ubicacion ? ' · ' + esc(l.ubicacion) : ''}${l.zona ? ' / ' + esc(l.zona) : ''}</p>
             <p class="text-[13px] text-c3-text2">${esc(c.date)} · ${esc(c.condicion)} (${esc(c.operatividad)}) · ${nPhotos} foto${nPhotos === 1 ? '' : 's'}</p>
             ${isRej ? `
@@ -2458,7 +2530,7 @@
                 <span class="font-bold text-c3-errfg">Motivo del rechazo:</span> <span class="text-c3-text">${esc(c.rechazoMotivo)}</span>
               </div>` : ''}
             <div class="flex gap-2 pt-1">
-              ${isRej ? `<button type="button" onclick="editRejectedReport('${esc(c.id)}')" class="flex-1 h-11 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-pen-to-square mr-1.5"></i>Corregir</button>` : ''}
+              ${isRej && esInformeMio(c) ? `<button type="button" onclick="editRejectedReport('${esc(c.id)}')" class="flex-1 h-11 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-pen-to-square mr-1.5"></i>Corregir</button>` : ''}
               <button type="button" onclick="openReport3AreasPreview('${esc(c.id)}')" class="flex-1 h-11 border-[1.5px] border-c3-action text-c3-action bg-c3-surface font-bold text-sm rounded-xl"><i class="fa-solid fa-eye mr-1.5"></i>Ver</button>
               <button type="button" onclick="descargarInformePDF('${esc(c.id)}')" class="flex-1 h-11 border-[1.5px] border-c3-action text-c3-action bg-c3-surface font-bold text-sm rounded-xl"><i class="fa-solid fa-file-pdf mr-1.5"></i>PDF</button>
             </div>
@@ -2667,6 +2739,7 @@
     function editRejectedReport(chkId) {
       const chk = appState.checklistHistory.find(x => x.id === chkId);
       if (!chk) return;
+      if (!esInformeMio(chk)) { showMobToast('Solo el técnico que hizo el informe puede corregirlo y reenviarlo.', 'warning'); return; }
       const bor = misBorradores().find(b => b.editingId === chkId);
       if (bor) { continuarBorrador(bor.id); return; }
       startChecklistFlow(chk.isExpress ? 'express' : 'qr', chk);
