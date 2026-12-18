@@ -2821,15 +2821,16 @@
         return `
           <div class="bg-c3-surface border border-c3-border rounded-xl p-4 space-y-2">
             <div class="flex items-center justify-between gap-2">
-              ${pill(ord.tipo, ord.tipo === 'Emergencia' ? 'err' : 'info')}
+              ${pill(ord.tipo === 'Preventivo Express' ? 'Preventivo (Express)' : ord.tipo, ord.tipo === 'Emergencia' ? 'err' : ord.tipo === 'Preventivo Express' ? 'ok' : 'info')}
               <span class="font-mono text-xs text-c3-text2">${esc(ord.fechaHora)}</span>
             </div>
             <h4 class="text-[15px] font-semibold leading-snug">${esc(ord.ubicacion)}</h4>
             ${ord.codigoLevantamiento ? `<span class="inline-block font-mono text-xs text-c3-text2">Cód. lev.: ${esc(ord.codigoLevantamiento)}</span>` : ''}
             <p class="text-sm text-c3-text2 leading-snug">${esc(ord.descripcion)}</p>
+            <p class="text-xs text-c3-text2"><i class="fa-solid fa-users mr-1"></i>Personal asignado: <span class="font-semibold text-c3-text">${esc((Array.isArray(ord.tecnicos) && ord.tecnicos.length ? ord.tecnicos : [ord.tecnico || '—']).join(', '))}</span></p>
             <div class="pt-1">
               ${isClosed
-                ? `<div class="flex items-center gap-2 text-sm text-c3-text2">${pill('Cerrado', 'ok', 'fa-circle-check')}Trabajo cerrado en terreno</div>`
+                ? `<div class="flex items-center gap-2 text-sm text-c3-text2">${pill('Cerrado', 'ok', 'fa-circle-check')}Trabajo cerrado en terreno${ord.cerradoPor ? ' por ' + esc(ord.cerradoPor) : ''}</div>`
                 : `<button type="button" onclick="closeOrderInMobile(${Number(ord.id)})" class="w-full h-11 border-[1.5px] border-c3-action text-c3-action bg-c3-surface font-bold text-sm rounded-xl"><i class="fa-solid fa-check-double mr-1.5"></i>Cerrar trabajo</button>`}
             </div>
           </div>`;
