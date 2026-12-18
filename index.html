@@ -248,6 +248,11 @@
 
           <!-- IDENTIFICACIÓN DEL EQUIPO -->
           <div id="form-qr-scanner-card" class="bg-c3-surface border border-c3-border rounded-xl p-4 space-y-3">
+            <div id="equipo-ok-linea" class="hidden flex items-center justify-between gap-2">
+              <span class="text-[15px] font-semibold"><i class="fa-solid fa-circle-check text-c3-okfg mr-1.5"></i>Equipo <span id="equipo-ok-codigo" class="font-mono"></span></span>
+              <button type="button" onclick="cambiarEquipoQR()" class="h-10 px-3.5 border border-c3-border bg-c3-surface text-c3-action font-bold text-sm rounded-xl"><i class="fa-solid fa-rotate mr-1"></i>Cambiar</button>
+            </div>
+            <div id="qr-controles" class="space-y-3">
             <h3 class="text-base font-bold">Identificación del equipo</h3>
 
             <button type="button" id="btn-toggle-camera" onclick="toggleCameraQRScanner()" class="w-full h-12 border-[1.5px] border-c3-action text-c3-action bg-c3-surface font-bold text-sm rounded-xl flex items-center justify-center gap-2">
@@ -267,6 +272,7 @@
               </div>
             </div>
             <p id="equipo-msg" class="text-[13px] text-c3-text2">Escanea la etiqueta QR o escribe el código del equipo.</p>
+            </div>
             <input type="hidden" id="select-equipment" value="">
           </div>
 
@@ -319,6 +325,14 @@
                 </div>
               </div>
             </div>
+          </div>
+
+          <!-- TIPO DE MANTENIMIENTO (Act. 23) -->
+          <div id="card-tipomant" class="bg-c3-surface border border-c3-border rounded-xl p-4 space-y-2.5">
+            <div id="ultimo-mant-box" class="hidden p-3 rounded-xl bg-c3-bg border border-c3-border text-[13px]"></div>
+            <h3 class="text-base font-bold">Tipo de mantenimiento *</h3>
+            <input type="hidden" id="select-tipo-mant" value="">
+            <div id="tipo-mant-opciones" class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Tipo de mantenimiento"></div>
           </div>
 
           <!-- CHECKLIST A APLICAR -->
@@ -517,19 +531,19 @@
     <!-- NAVEGACIÓN INFERIOR -->
     <nav class="fixed bottom-0 inset-x-0 z-30 bg-c3-surface border-t border-c3-border max-w-lg mx-auto safe-bottom-bar">
       <div class="grid grid-cols-4 text-[11px]">
-        <button id="bnav-inicio" onclick="switchMobileTab('inicio')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-action font-bold">
+        <button id="bnav-inicio" onclick="navegarBarra('inicio')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-action font-bold">
           <i class="fa-solid fa-house text-base"></i><span>Inicio</span>
           <span id="bnav-borr-badge" class="hidden absolute top-1 right-[24%] min-w-[18px] h-[18px] px-1 rounded-full bg-c3-err text-white text-[10px] font-bold flex items-center justify-center">0</span>
         </button>
-        <button id="bnav-preventivo" onclick="switchMobileTab('preventivo')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-text2 font-medium">
+        <button id="bnav-preventivo" onclick="navegarBarra('preventivo')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-text2 font-medium">
           <i class="fa-solid fa-calendar-check text-base"></i><span>Preventivo</span>
           <span id="bnav-prev-badge" class="hidden absolute top-1 right-[18%] min-w-[18px] h-[18px] px-1 rounded-full bg-c3-action text-white text-[10px] font-bold flex items-center justify-center">0</span>
         </button>
-        <button id="bnav-historial" onclick="switchMobileTab('historial')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-text2 font-medium">
+        <button id="bnav-historial" onclick="navegarBarra('historial')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-text2 font-medium">
           <i class="fa-solid fa-clock-rotate-left text-base"></i><span>Historial</span>
           <span id="bnav-rej-dot" class="hidden absolute top-2 right-[30%] w-2.5 h-2.5 rounded-full bg-c3-err border-2 border-white"></span>
         </button>
-        <button id="bnav-ordenes" onclick="switchMobileTab('ordenes')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-text2 font-medium">
+        <button id="bnav-ordenes" onclick="navegarBarra('ordenes')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-text2 font-medium">
           <i class="fa-solid fa-screwdriver-wrench text-base"></i><span>Órdenes</span>
           <span id="bnav-ord-badge" class="hidden absolute top-1 right-[24%] min-w-[18px] h-[18px] px-1 rounded-full bg-c3-warnfg text-white text-[10px] font-bold flex items-center justify-center">0</span>
         </button>
@@ -595,6 +609,21 @@
         <button type="button" onclick="closeModal('modal-borradores')" class="w-11 h-11 text-c3-text2 text-lg shrink-0" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <div id="borradores-lista" class="p-4 space-y-3 safe-bottom-bar"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: CONFIRMAR INICIO DE PREVENTIVO (Act. 23) -->
+  <div id="modal-conf-prev" class="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center sm:p-4 hidden" onclick="if(event.target===this)closeModal('modal-conf-prev')">
+    <div class="bg-c3-surface rounded-t-2xl sm:rounded-xl max-w-md w-full p-5 space-y-3 safe-bottom-bar">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-full bg-c3-soft text-c3-action flex items-center justify-center shrink-0"><i class="fa-solid fa-clipboard-check"></i></div>
+        <div>
+          <h3 class="text-base font-bold">¿Iniciar este preventivo?</h3>
+          <p id="conf-prev-texto" class="text-[13px] leading-snug mt-1"></p>
+        </div>
+      </div>
+      <button type="button" onclick="confirmarPreventivoSi()" class="w-full h-12 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-play mr-1.5"></i>Sí, comenzar</button>
+      <button type="button" onclick="closeModal('modal-conf-prev')" class="w-full h-11 text-c3-text2 font-semibold text-sm">Cancelar</button>
     </div>
   </div>
 
@@ -1316,6 +1345,8 @@
         renderTplCards();
       }
 
+      setTipoMant(editChk ? (editChk.tipoMantenimiento || '') : (opts.tipoMant || ''));
+      renderUltimoMant();
       document.getElementById('select-condition').value = editChk ? (editChk.condicion || '') : '';
       document.getElementById('select-operativity').value = editChk ? (editChk.operatividad || '') : '';
       document.getElementById('input-obs-generales').value = editChk ? (editChk.obs || '') : '';
@@ -1331,9 +1362,9 @@
     // QR:      equipo y checklist → Área 2 → Área 3
     // Express: antecedentes → checklist → Área 2 → Área 3
     const PASOS = {
-      equipo: { titulo: 'Equipo y checklist', cards: ['form-qr-scanner-card', 'card-area1', 'card-tpl'] },
+      equipo: { titulo: 'Equipo y checklist', cards: ['form-qr-scanner-card', 'card-area1', 'card-tipomant', 'card-tpl'] },
       antecedentes: { titulo: 'Antecedentes generales', cards: ['card-area1'] },
-      check: { titulo: 'Checklist a aplicar', cards: ['card-tpl'] },
+      check: { titulo: 'Tipo y checklist', cards: ['card-tipomant', 'card-tpl'] },
       area2: { titulo: 'Área 2 · Detalle del trabajo', cards: ['card-area2'] },
       area3: { titulo: 'Área 3 · Estado y evidencia', cards: ['card-area3'] }
     };
@@ -1344,7 +1375,7 @@
       pasoActual = Math.max(0, Math.min(i, pasos.length - 1));
       const actual = pasos[pasoActual];
       const visibles = PASOS[actual].cards;
-      ['form-qr-scanner-card', 'card-area1', 'card-tpl', 'card-area2', 'card-area3'].forEach(id => {
+      ['form-qr-scanner-card', 'card-area1', 'card-tipomant', 'card-tpl', 'card-area2', 'card-area3'].forEach(id => {
         const el = document.getElementById(id); if (!el) return;
         if (!visibles.includes(id)) { el.classList.add('hidden'); return; }
         // En el paso de equipo, los datos y la lista de checklists aparecen cuando se encuentra el equipo
@@ -1367,12 +1398,14 @@
       if (actual === 'equipo') {
         if (!document.getElementById('select-equipment').value) { showMobToast('Escanea o escribe el código de un equipo', 'warning'); document.getElementById('input-qr-code').focus(); return false; }
         if (!document.getElementById('select-template').value) { showMobToast('Elige el checklist que vas a aplicar', 'warning'); return false; }
+        if (!validarTipoMant()) return false;
       }
       if (actual === 'antecedentes') {
         const faltan = ['exp-razon', 'exp-direccion', 'exp-ubicacion', 'exp-tipo'].filter(id => !document.getElementById(id).value.trim());
         if (faltan.length) { showMobToast('Completa todos los datos obligatorios del cliente', 'warning'); document.getElementById(faltan[0]).focus(); return false; }
       }
       if (actual === 'check' && !document.getElementById('select-template').value) { showMobToast('Elige el checklist que vas a aplicar', 'warning'); return false; }
+      if (actual === 'check' && !validarTipoMant()) return false;
       if (actual === 'area2' && !validarArea2(true)) return false;
       return true;
     }
@@ -1394,8 +1427,14 @@
         msg.classList.toggle('hidden', !!encontrado);
       }
       if (document.getElementById('chk-mode').value === 'qr' && pasosDelFlujo()[pasoActual] === 'equipo') {
-        ['card-area1', 'card-tpl'].forEach(id => document.getElementById(id)?.classList.toggle('hidden', !encontrado));
+        ['card-area1', 'card-tipomant', 'card-tpl'].forEach(id => document.getElementById(id)?.classList.toggle('hidden', !encontrado));
       }
+      // Act. 23: con el equipo identificado, el lector se reduce a una línea
+      const codigoOk = encontrado ? document.getElementById('select-equipment').value : '';
+      document.getElementById('qr-controles')?.classList.toggle('hidden', !!codigoOk);
+      document.getElementById('equipo-ok-linea')?.classList.toggle('hidden', !codigoOk);
+      if (codigoOk) { document.getElementById('equipo-ok-codigo').innerText = codigoOk; stopCameraQRScanner(); }
+      renderUltimoMant();
     }
     // Lista de checklists como tarjetas grandes (más fácil de tocar que un desplegable)
     function renderTplCards() {
@@ -1423,19 +1462,27 @@
       renderTplCards();
     }
 
+    let destinoSalida = 'inicio';
+    // Act. 23: la barra inferior también pregunta si hay un informe a medio llenar
+    function navegarBarra(tab) {
+      const enChecklist = !document.getElementById('tab-view-checklist').classList.contains('hidden');
+      if (enChecklist && borradorActivo && borradorTieneContenido(leerBorradorDelFormulario())) { destinoSalida = tab; openModal('modal-salir-borrador'); return; }
+      switchMobileTab(tab);
+    }
     function cancelChecklistForm() {
+      destinoSalida = 'inicio';
       if (borradorActivo && borradorTieneContenido(leerBorradorDelFormulario())) { openModal('modal-salir-borrador'); return; }
       stopCameraQRScanner();
       switchMobileTab('inicio');
     }
     function salirGuardandoBorrador() {
       closeModal('modal-salir-borrador');
-      switchMobileTab('inicio'); // al salir del checklist el borrador se guarda solo
+      switchMobileTab(destinoSalida || 'inicio'); // al salir del checklist el borrador se guarda solo
     }
     function salirDescartandoBorrador() {
       closeModal('modal-salir-borrador');
       descartarBorradorActual();
-      switchMobileTab('inicio');
+      switchMobileTab(destinoSalida || 'inicio');
       showMobToast('Informe descartado', 'info');
     }
 
@@ -1463,6 +1510,7 @@
         owner: duenoBorrador(), mode, editingId: v('chk-editing-id'), paso: pasoActual, totalPasos: pasosDelFlujo().length,
         equipCode: mode === 'qr' ? v('select-equipment') : '',
         checklistName: v('select-template'),
+        tipoMantenimiento: v('select-tipo-mant'),
         expressData: mode === 'express' ? { razonSocial: v('exp-razon').trim(), direccion: v('exp-direccion').trim(), ubicacion: v('exp-ubicacion').trim(), tipoEquipo: v('exp-tipo').trim(), cantidadEquipos: parseInt(v('exp-cantidad'), 10) || 1 } : null,
         workItems, condicion: v('select-condition'), operatividad: v('select-operativity'), obs: v('input-obs-generales'),
         photos: appState.draftPhotos.map(({ qkey, ...p }) => ({ ...p })),
@@ -1473,7 +1521,7 @@
     function borradorTieneContenido(d) {
       if (d.editingId) return true; // corrección de un informe devuelto
       const e = d.expressData || {};
-      return !!(d.equipCode || d.checklistName || e.razonSocial || e.direccion || e.ubicacion || e.tipoEquipo || d.obs.trim() || d.condicion || d.operatividad ||
+      return !!(d.equipCode || d.checklistName || d.tipoMantenimiento || e.razonSocial || e.direccion || e.ubicacion || e.tipoEquipo || d.obs.trim() || d.condicion || d.operatividad ||
         d.photos.length || d.signatures.length || d.workItems.some(w => String(w.answer).trim()));
     }
     function programarBorrador() {
@@ -1566,7 +1614,7 @@
       closeModal('modal-borradores');
       const comoInforme = {
         id: d.editingId || '', isExpress: d.mode === 'express', equipCode: d.equipCode, checklistName: d.checklistName,
-        expressData: d.expressData, workItems: d.workItems, condicion: d.condicion, operatividad: d.operatividad, obs: d.obs,
+        expressData: d.expressData, tipoMantenimiento: d.tipoMantenimiento, workItems: d.workItems, condicion: d.condicion, operatividad: d.operatividad, obs: d.obs,
         photos: d.photos, signatures: d.signatures, visado: d.rechazoMotivo ? 'Rechazado' : '', rechazoMotivo: d.rechazoMotivo
       };
       startChecklistFlow(d.mode, comoInforme, { borrador: d });
@@ -2015,6 +2063,7 @@
         return;
       }
 
+      if (!validarTipoMant()) { irAPaso(pasosDelFlujo().indexOf(isExpress ? 'check' : 'equipo')); return; }
       const workItems = validarArea2(true);
       if (!workItems) { irAPaso(pasosDelFlujo().indexOf('area2')); return; }
       if (!validarArea3()) return;
@@ -2106,6 +2155,7 @@
         equipCode,
         expressData,
         checklistName,
+        tipoMantenimiento: document.getElementById('select-tipo-mant').value,
         classification: tplObj?.classification || 'Preventivo',
         plantillaId: tplObj?.id ?? null,
         plantillaVersion: tplObj?.version ?? null,
@@ -2604,7 +2654,7 @@
           body: [['Cliente', l.cliente], ['RUT', cli.rut || c.expressData?.rut || '-'], ['Dirección', cli.direccion || c.expressData?.direccion || '-'],
             ['Ubicación / zona', [l.ubicacion, l.zona].filter(Boolean).join(' / ') || '-'],
             ['Equipo', c.isExpress ? (c.expressData?.tipoEquipo || 'Express') : `${c.equipCode} · ${[eq.tipo, eq.marca, eq.modelo, eq.capacidad].filter(Boolean).join(' · ')}`],
-            ['Checklist', `${c.checklistName} (${c.classification || '-'})`], ['Técnico', c.technician || '-'], ['Fecha', c.date], ['Estado de visado', c.visado || 'Pendiente']] });
+            ['Checklist', `${c.checklistName} (${c.classification || '-'})`], ['Tipo de mantenimiento', c.tipoMantenimiento || '-'], ['Técnico', c.technician || '-'], ['Fecha', c.date], ['Estado de visado', c.visado || 'Pendiente']] });
         y = sec(doc.lastAutoTable.finalY + 8, 'Área 2 · Detalle del trabajo');
         doc.autoTable({ startY: y, theme: 'grid', headStyles: cab, styles: { fontSize: 8.5, cellPadding: 1.8 }, columnStyles: { 1: { cellWidth: 70 } },
           head: [['Actividad', 'Respuesta']], body: (c.workItems || []).filter(w => c.classification !== 'Preventivo' || esRealizadoPreventivo(w)).map(w => [w.question, w.answer || (w.realizado ? 'Realizado' : '—')]) });
@@ -2701,7 +2751,7 @@
       const propios = new Set();
       planes.forEach(q => { if (planNivel(q) === 'Equipos' && planVigente(q, anio, m)) (q.equipos || []).forEach(c => propios.add(c)); });
       const hechosTodos = (appState.preventivosHechos || []).concat(appState.checklistHistory.filter(c => /prevent/i.test(c.classification || '') && !c.isExpress)
-        .map(c => ({ id: c.id, equipCode: c.equipCode, date: c.date, technician: c.technician, visado: c.visado })))
+        .map(c => ({ id: c.id, equipCode: c.equipCode, date: c.date, technician: c.technician, visado: c.visado, tipoMantenimiento: c.tipoMantenimiento })))
         .filter(h => String(h.date).slice(0, 7) === key && h.visado !== 'Rechazado');
       const out = [];
       planes.forEach(plan => {
@@ -2711,7 +2761,7 @@
           if (!esPropio && propios.has(eq.code)) return;
           if (out.some(x => x.eq.code === eq.code)) return;
           const hechos = hechosTodos.filter(h => h.equipCode === eq.code).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-          out.push({ eq, plan, hecho: hechos[0] || null });
+          out.push({ eq, plan, hecho: hechos.find(z => z.tipoMantenimiento) || hechos[0] || null });
         });
       });
       return out;
@@ -2762,14 +2812,74 @@
             </div>
             <p class="text-[15px] font-semibold leading-snug">${esc(x.eq.tipo)} · ${esc(x.eq.marca)}</p>
             <p class="text-[13px] text-c3-text2">Zona: ${esc(x.eq.zona || '-')}${x.eq.capacidad ? ' · ' + esc(x.eq.capacidad) : ''}</p>
-            ${h ? `<p class="text-[13px] text-c3-text"><i class="fa-solid fa-user-check text-c3-okfg mr-1"></i>${esc(h.technician || '—')} · ${esc(String(h.date).split('-').reverse().join('-'))}</p>`
-                : `<button type="button" onclick="iniciarPreventivo('${esc(x.eq.code)}')" class="w-full h-11 mt-1 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-clipboard-check mr-1.5"></i>Hacer preventivo</button>`}
+            ${h ? `<p class="text-[13px] text-c3-text"><i class="fa-solid fa-user-check text-c3-okfg mr-1"></i>${h.tipoMantenimiento ? esc(h.tipoMantenimiento) + ' · ' : ''}${esc(h.technician || '—')} · ${esc(String(h.date).split('-').reverse().join('-'))}</p>`
+                : textoUltimoMant(x.eq.code, true)}
+            ${h ? ''
+                : `<button type="button" onclick="confirmarPreventivo('${esc(x.eq.code)}')" class="w-full h-11 mt-1 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-clipboard-check mr-1.5"></i>Hacer preventivo</button>`}
           </div>`;
       }).join('');
     }
+    const TIPOS_MANT = ['Mensual', 'Bimestral', 'Trimestral', 'Semestral', 'Anual', 'Integral (Full)', 'No aplica (correctivo / otro)'];
+    const TIPO_POR_MESES = { 1: 'Mensual', 2: 'Bimestral', 3: 'Trimestral', 6: 'Semestral', 12: 'Anual' };
+    function setTipoMant(v) {
+      document.getElementById('select-tipo-mant').value = v || '';
+      document.getElementById('tipo-mant-opciones').innerHTML = TIPOS_MANT.map(t => {
+        const on = t === v, ancho = t.startsWith('No aplica') ? ' col-span-2' : '';
+        return `<button type="button" role="radio" aria-checked="${on}" onclick="setTipoMant('${t}'); programarBorrador()" class="min-h-12 px-3 py-2 rounded-xl border-[1.5px] text-sm font-semibold text-left flex items-center gap-2.5${ancho} ${on ? 'border-c3-action bg-c3-soft' : 'border-c3-border bg-c3-surface active:bg-c3-bg'}">
+          <span class="w-5 h-5 rounded-full border-2 shrink-0 flex items-center justify-center ${on ? 'border-c3-action' : 'border-c3-text2/50'}">${on ? '<span class="w-2.5 h-2.5 rounded-full bg-c3-action"></span>' : ''}</span><span>${t}</span></button>`;
+      }).join('');
+    }
+    function validarTipoMant() {
+      const t = document.getElementById('select-tipo-mant').value;
+      if (!t) { showMobToast('Indica el tipo de mantenimiento que vas a realizar', 'warning'); document.getElementById('card-tipomant').scrollIntoView({ behavior: 'smooth', block: 'center' }); return false; }
+      const tpl = appState.plantillas.find(p => p.name === document.getElementById('select-template').value);
+      if (tpl && /prevent/i.test(tpl.classification || '') && t.startsWith('No aplica')) {
+        showMobToast('Elegiste un checklist Preventivo: indica si es Mensual, Bimestral, Trimestral, Semestral, Anual o Integral', 'warning'); return false;
+      }
+      return true;
+    }
+    function ultimoPreventivo(code, excluirId) {
+      const todos = (appState.preventivosHechos || []).concat(appState.checklistHistory.filter(c => /prevent/i.test(c.classification || '') && !c.isExpress)
+        .map(c => ({ id: c.id, equipCode: c.equipCode, date: c.date, technician: c.technician, visado: c.visado, tipoMantenimiento: c.tipoMantenimiento })))
+        .filter(h => h.equipCode === code && h.visado !== 'Rechazado' && h.id !== excluirId)
+        .sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.tipoMantenimiento ? 1 : 0) - (a.tipoMantenimiento ? 1 : 0));
+      return todos[0] || null;
+    }
+    function textoUltimoMant(code, enTarjeta) {
+      const u = ultimoPreventivo(code, document.getElementById('chk-editing-id')?.value || '');
+      const fecha = u ? String(u.date).split('-').reverse().join('-') : '';
+      const txt = u ? `${u.tipoMantenimiento ? '<b class="text-c3-text">' + esc(u.tipoMantenimiento) + '</b> · ' : ''}${esc(fecha)} · ${esc(u.technician || '—')}` : 'Sin preventivos registrados';
+      return enTarjeta ? `<p class="text-[13px] text-c3-text2"><i class="fa-solid fa-clock-rotate-left mr-1"></i>Último: ${txt}</p>`
+        : `<span class="text-xs text-c3-text2 block mb-0.5"><i class="fa-solid fa-clock-rotate-left mr-1"></i>Último mantenimiento preventivo</span>${txt}`;
+    }
+    function renderUltimoMant() {
+      const box = document.getElementById('ultimo-mant-box'); if (!box) return;
+      const code = document.getElementById('chk-mode').value === 'qr' ? document.getElementById('select-equipment').value : '';
+      box.classList.toggle('hidden', !code);
+      if (code) box.innerHTML = textoUltimoMant(code, false);
+    }
+    function cambiarEquipoQR() {
+      document.getElementById('qr-controles').classList.remove('hidden');
+      document.getElementById('equipo-ok-linea').classList.add('hidden');
+      const inp = document.getElementById('input-qr-code'); inp.focus(); inp.select();
+    }
+    let prevPorConfirmar = null;
+    function confirmarPreventivo(code) {
+      const eq = appState.equipos.find(e => e.code === code); if (!eq) return;
+      prevPorConfirmar = code;
+      document.getElementById('conf-prev-texto').innerHTML = `Equipo <b class="font-mono">${esc(code)}</b><br>${esc(eq.cliente)} · ${esc([eq.ubicacion, eq.zona].filter(Boolean).join(' · '))}<br><span class="text-c3-text2">${esc(eq.tipo || '')}${eq.marca ? ' · ' + esc(eq.marca) : ''}</span>`;
+      openModal('modal-conf-prev');
+    }
+    function confirmarPreventivoSi() {
+      closeModal('modal-conf-prev');
+      const c = prevPorConfirmar; prevPorConfirmar = null;
+      if (c) iniciarPreventivo(c);
+    }
     function iniciarPreventivo(code) {
       const eq = appState.equipos.find(e => e.code === code); if (!eq) return;
-      startChecklistFlow('qr');
+      const key = document.getElementById('prev-mes')?.value || mesActualKey();
+      const it = preventivosDelMes(key).find(x => x.eq.code === code);
+      startChecklistFlow('qr', null, { tipoMant: it ? (TIPO_POR_MESES[Number(it.plan.periodicidadMeses)] || '') : '' });
       const tpl = (eq.checklistsAsignados || []).find(n => /prevent/i.test((appState.plantillas.find(p => p.name === n) || {}).classification || n));
       document.getElementById('input-qr-code').value = code;
       document.getElementById('select-equipment').value = code;
@@ -2796,7 +2906,8 @@
       document.getElementById('preview-modal-body').innerHTML =
         section('Área 1 · Antecedentes', `
           <p><span class="text-c3-text2">Fecha:</span> ${esc(c.date)} · <span class="text-c3-text2">Técnico:</span> ${esc(c.technician)}</p>
-          <p><span class="text-c3-text2">Destino:</span> ${esc(c.isExpress ? c.expressData?.razonSocial : c.equipCode)}</p>`) +
+          <p><span class="text-c3-text2">Destino:</span> ${esc(c.isExpress ? c.expressData?.razonSocial : c.equipCode)}</p>
+          ${c.tipoMantenimiento ? `<p><span class="text-c3-text2">Tipo de mantenimiento:</span> ${esc(c.tipoMantenimiento)}</p>` : ''}`) +
         section('Área 2 · Detalle del trabajo', `
           <ul class="space-y-1.5">
             ${(c.workItems || []).map(w => w.type === 'Texto descriptivo'
