@@ -551,9 +551,9 @@
             </div>
           </div>
           <div id="rrhh-docs" class="space-y-3"></div>
-          <div class="bg-c3-surface border border-c3-border rounded-xl p-4">
+          <div class="bg-c3-surface border border-c3-border rounded-xl p-4 space-y-2.5">
             <h4 class="text-[15px] font-bold"><i class="fa-solid fa-file-signature mr-1.5 text-c3-action"></i>Solicitudes de firma</h4>
-            <p class="text-[13px] text-c3-text2 mt-1">Próximamente: aquí verás los documentos que Climatres te pida leer y firmar.</p>
+            <div id="rrhh-firmas" class="space-y-2.5"><p class="text-[13px] text-c3-text2">Cargando…</p></div>
           </div>
           <button type="button" onclick="rrhhBloquear(true)" class="w-full h-11 border border-c3-border bg-c3-surface text-c3-text2 font-semibold text-sm rounded-xl"><i class="fa-solid fa-lock mr-1.5"></i>Cerrar RRHH</button>
         </div>
@@ -587,6 +587,7 @@
         </button>
         <button id="bnav-rrhh" onclick="navegarBarra('rrhh')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-text2 font-medium">
           <i class="fa-solid fa-id-badge text-base"></i><span>RRHH</span>
+          <span id="bnav-rrhh-badge" class="hidden absolute top-1 right-[22%] min-w-[18px] h-[18px] px-1 rounded-full bg-c3-err text-white text-[10px] font-bold flex items-center justify-center">0</span>
         </button>
       </div>
     </nav>
@@ -650,6 +651,26 @@
         <button type="button" onclick="closeModal('modal-borradores')" class="w-11 h-11 text-c3-text2 text-lg shrink-0" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <div id="borradores-lista" class="p-4 space-y-3 safe-bottom-bar"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: FIRMAR DOCUMENTO DE RRHH (Act. 25) -->
+  <div id="modal-firmar-doc" class="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center sm:p-4 hidden">
+    <div class="bg-c3-surface rounded-t-2xl sm:rounded-xl max-w-md w-full p-5 space-y-3 safe-bottom-bar">
+      <h3 class="text-base font-bold"><i class="fa-solid fa-file-signature text-c3-action mr-1.5"></i>Firmar documento</h3>
+      <p id="firmar-doc-titulo" class="text-[14px] font-semibold"></p>
+      <p id="firmar-doc-quien" class="text-[13px] text-c3-text2"></p>
+      <label class="flex items-start gap-2.5 text-[13px] leading-snug cursor-pointer">
+        <input type="checkbox" id="firmar-doc-declaro" class="mt-0.5 w-5 h-5 shrink-0">
+        <span>Declaro haber leído y comprendido el documento, y lo firmo electrónicamente desde mi perfil individual de la App C3 Terreno.</span>
+      </label>
+      <div>
+        <div class="flex items-center justify-between mb-1"><span class="text-xs text-c3-text2">Dibuja tu firma con el dedo</span>
+          <button type="button" onclick="firmaRrhhLimpiar()" class="text-xs font-bold text-c3-action">Limpiar</button></div>
+        <canvas id="firmar-doc-canvas" class="w-full h-40 bg-white rounded-xl border border-c3-border touch-none"></canvas>
+      </div>
+      <button type="button" id="firmar-doc-btn" onclick="firmaRrhhEnviar()" class="w-full h-12 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-signature mr-1.5"></i>Firmar</button>
+      <button type="button" onclick="closeModal('modal-firmar-doc')" class="w-full h-11 text-c3-text2 font-semibold text-sm">Cancelar</button>
     </div>
   </div>
 
@@ -1261,7 +1282,8 @@
     function rrhhAbierto() { return !!rrhh.token && rrhh.exp > Date.now(); }
     function rrhhBloquear(avisarServidor) {
       if (avisarServidor && rrhh.token && navigator.onLine) postToServer({ action: 'rrhhCerrar', rrhhToken: rrhh.token }).catch(() => {});
-      rrhh.token = ''; rrhh.exp = 0; rrhh.docs = []; rrhh.ficha = null;
+      rrhh.token = ''; rrhh.exp = 0; rrhh.docs = []; rrhh.ficha = null; rrhh.firmas = null;
+      closeModal('modal-firmar-doc');
       if (rrhh.reloj) { clearInterval(rrhh.reloj); rrhh.reloj = null; }
       const d = document.getElementById('rrhh-docs'); if (d) d.innerHTML = '';
       renderRrhhView();
@@ -1307,6 +1329,7 @@
         inp.value = '';
         const d = await postToServer({ action: 'rrhhDocs', rrhhToken: rrhh.token });
         rrhh.docs = (d && d.ok && d.docs) || []; rrhh.vinculado = d && d.ok ? d.vinculado : true;
+        rrhhCargarFirmas();
         if (rrhh.reloj) clearInterval(rrhh.reloj);
         rrhh.reloj = setInterval(rrhhRelojTick, 1000); rrhhRelojTick();
         renderRrhhView();
@@ -1316,6 +1339,112 @@
         btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-unlock-keyhole mr-1.5"></i>Ingresar a RRHH';
       }
     }
+    function rrhhMostrarPdf(r) {
+      const bin = atob(r.base64), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: r.mime || 'application/pdf' }));
+      const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (ios) { if (!window.open(url, '_blank')) location.href = url; }
+      else { const a = document.createElement('a'); a.href = url; a.download = r.nombre || 'documento.pdf'; document.body.appendChild(a); a.click(); a.remove(); }
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+    }
+
+    // ===== Act. 25: solicitudes de firma =====
+    function actualizarBadgeRrhh() {
+      const n = Number(appState.firmasPendientes) || 0, b = document.getElementById('bnav-rrhh-badge');
+      if (!b) return;
+      b.classList.toggle('hidden', !n); b.innerText = n > 9 ? '9+' : n;
+    }
+    const fechaHoraCL = iso => { if (!iso) return ''; const d = new Date(iso); return `${pad2(d.getDate())}-${pad2(d.getMonth() + 1)}-${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+    async function rrhhCargarFirmas() {
+      try {
+        const r = await postToServer({ action: 'rrhhFirmas', rrhhToken: rrhh.token });
+        if (r && r.rrhhExpirado) { rrhhBloquear(false); return; }
+        rrhh.firmas = (r && r.ok && r.solicitudes) || [];
+        appState.firmasPendientes = rrhh.firmas.filter(f => f.estado === 'Abierta' && f.miEstado !== 'Firmado').length; actualizarBadgeRrhh();
+      } catch (e) { rrhh.firmas = rrhh.firmas || []; }
+      renderFirmasRrhh();
+    }
+    function renderFirmasRrhh() {
+      const cont = document.getElementById('rrhh-firmas'); if (!cont) return;
+      const lista = (rrhh.firmas || []).slice().sort((a, b) => (a.estado === 'Abierta' && a.miEstado !== 'Firmado' ? 0 : 1) - (b.estado === 'Abierta' && b.miEstado !== 'Firmado' ? 0 : 1) || String(b.creadoEn).localeCompare(String(a.creadoEn)));
+      if (!lista.length) { cont.innerHTML = '<p class="text-[13px] text-c3-text2">No tienes solicitudes de firma.</p>'; return; }
+      cont.innerHTML = lista.map(f => {
+        const abierta = f.estado === 'Abierta';
+        const estado = f.estado === 'Liberado' ? pill('Documento liberado', 'ok')
+          : f.miEstado === 'Firmado' ? pill('Firmado · esperando a los demás', 'ok')
+          : f.miEstado === 'Leído' ? pill('Leído · falta tu firma', 'warn') : pill('Pendiente de lectura', 'err');
+        const botones = [`<button type="button" onclick="firmaRrhhAbrirPdf('${esc(f.id)}', this)" class="flex-1 h-11 border border-c3-border bg-c3-bg rounded-xl text-sm font-bold text-c3-action"><i class="fa-regular fa-file-pdf mr-1"></i>${f.estado === 'Liberado' ? 'Documento firmado' : 'Abrir PDF'}</button>`];
+        if (abierta && f.miEstado === 'Pendiente') botones.push(`<button type="button" onclick="firmaRrhhLeido('${esc(f.id)}', this)" class="flex-1 h-11 bg-c3-action text-white rounded-xl text-sm font-bold"><i class="fa-solid fa-eye mr-1"></i>Marcar leído</button>`);
+        if (abierta && f.miEstado === 'Leído') botones.push(`<button type="button" onclick="firmaRrhhAbrirModal('${esc(f.id)}')" class="flex-1 h-11 bg-c3-action text-white rounded-xl text-sm font-bold"><i class="fa-solid fa-signature mr-1"></i>Firmar</button>`);
+        return `<div class="p-3 rounded-xl border border-c3-border bg-c3-bg space-y-2">
+          <div class="flex items-start justify-between gap-2"><p class="text-sm font-bold leading-snug">${esc(f.titulo)}</p>${estado}</div>
+          <p class="text-[12px] text-c3-text2">Solicitado ${esc(fechaHoraCL(f.creadoEn))}${f.firmadoEn ? ' · Firmaste ' + esc(fechaHoraCL(f.firmadoEn)) : f.leidoEn ? ' · Leído ' + esc(fechaHoraCL(f.leidoEn)) : ''}${f.codigo ? ' · Código ' + esc(f.codigo) : ''}</p>
+          <div class="flex gap-2">${botones.join('')}</div>
+        </div>`;
+      }).join('');
+    }
+    async function firmaRrhhLlamar(payload, btn) {
+      if (!rrhhAbierto()) { rrhhBloquear(false); return null; }
+      const antes = btn ? btn.innerHTML : ''; if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>'; }
+      try {
+        const r = await postToServer({ ...payload, rrhhToken: rrhh.token });
+        if (r && r.rrhhExpirado) { rrhhBloquear(false); showMobToast(r.error, 'info'); return null; }
+        if (!r || !r.ok) { showMobToast((r && r.error) || 'No se pudo completar', 'error'); return null; }
+        return r;
+      } catch (e) { if (e.message !== 'auth') showMobToast('No se pudo conectar con la plataforma C3.', 'error'); return null; }
+      finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = antes; } }
+    }
+    async function firmaRrhhAbrirPdf(id, btn) {
+      const r = await firmaRrhhLlamar({ action: 'rrhhFirmaPdf', id }, btn);
+      if (r) rrhhMostrarPdf(r);
+    }
+    function firmaRrhhActualizar(sol) {
+      if (!sol) return;
+      rrhh.firmas = (rrhh.firmas || []).map(f => f.id === sol.id ? sol : f);
+      appState.firmasPendientes = rrhh.firmas.filter(f => f.estado === 'Abierta' && f.miEstado !== 'Firmado').length; actualizarBadgeRrhh();
+      renderFirmasRrhh();
+    }
+    async function firmaRrhhLeido(id, btn) {
+      const r = await firmaRrhhLlamar({ action: 'rrhhFirmaLeido', id }, btn);
+      if (r) { firmaRrhhActualizar(r.solicitud); showMobToast('Marcado como leído. Ahora puedes firmarlo.', 'success'); }
+    }
+    let firmaRrhhId = null, firmaTrazo = false, firmaCtx = null;
+    function firmaRrhhAbrirModal(id) {
+      const f = (rrhh.firmas || []).find(x => x.id === id); if (!f) return;
+      firmaRrhhId = id;
+      document.getElementById('firmar-doc-titulo').innerText = f.titulo;
+      document.getElementById('firmar-doc-quien').innerText = `Firmas como ${rrhh.ficha?.nombre || appState.currentUser?.nombre || ''}${rrhh.ficha?.rut ? ' · RUT ' + rrhh.ficha.rut : ''}`;
+      document.getElementById('firmar-doc-declaro').checked = false;
+      openModal('modal-firmar-doc');
+      const c = document.getElementById('firmar-doc-canvas'), rect = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      c.width = Math.round(rect.width * dpr); c.height = Math.round(rect.height * dpr);
+      if (!firmaCtx) {
+        firmaCtx = c.getContext('2d');
+        let dibujando = false;
+        const pos = e => { const b = c.getBoundingClientRect(); return { x: (e.clientX - b.left) * (c.width / b.width), y: (e.clientY - b.top) * (c.height / b.height) }; };
+        c.addEventListener('pointerdown', e => { e.preventDefault(); c.setPointerCapture(e.pointerId); dibujando = true; firmaTrazo = true; const p = pos(e); firmaCtx.beginPath(); firmaCtx.moveTo(p.x, p.y); });
+        c.addEventListener('pointermove', e => { if (!dibujando) return; e.preventDefault(); const p = pos(e); firmaCtx.lineWidth = 2.6 * (window.devicePixelRatio || 1); firmaCtx.lineCap = 'round'; firmaCtx.lineJoin = 'round'; firmaCtx.strokeStyle = '#0B132B'; firmaCtx.lineTo(p.x, p.y); firmaCtx.stroke(); });
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => c.addEventListener(ev, () => { dibujando = false; }));
+      }
+      firmaRrhhLimpiar();
+    }
+    function firmaRrhhLimpiar() {
+      const c = document.getElementById('firmar-doc-canvas'); if (firmaCtx) firmaCtx.clearRect(0, 0, c.width, c.height); firmaTrazo = false;
+    }
+    async function firmaRrhhEnviar() {
+      if (!document.getElementById('firmar-doc-declaro').checked) { showMobToast('Marca la declaración de lectura', 'warning'); return; }
+      if (!firmaTrazo) { showMobToast('Dibuja tu firma en el recuadro', 'warning'); return; }
+      const c = document.getElementById('firmar-doc-canvas'), out = document.createElement('canvas');
+      out.width = c.width; out.height = c.height;
+      const ctx = out.getContext('2d'); ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, out.width, out.height); ctx.drawImage(c, 0, 0);
+      const r = await firmaRrhhLlamar({ action: 'rrhhFirmar', id: firmaRrhhId, declaracion: true, firma: out.toDataURL('image/png'), dispositivo: navigator.userAgent }, document.getElementById('firmar-doc-btn'));
+      if (!r) return;
+      closeModal('modal-firmar-doc');
+      firmaRrhhActualizar(r.solicitud);
+      showMobToast(`Documento firmado · Código ${r.solicitud.codigo}`, 'success');
+    }
+
     async function rrhhAbrirDoc(id, btn) {
       if (!rrhhAbierto()) { rrhhBloquear(false); return; }
       const etiqueta = btn.querySelector('span:last-child'), antes = etiqueta.innerHTML;
@@ -1324,13 +1453,7 @@
         const r = await postToServer({ action: 'rrhhArchivo', rrhhToken: rrhh.token, docId: id });
         if (r && r.rrhhExpirado) { rrhhBloquear(false); showMobToast(r.error, 'info'); return; }
         if (!r || !r.ok) { showMobToast((r && r.error) || 'No se pudo abrir el documento', 'error'); return; }
-        const bin = atob(r.base64), bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const url = URL.createObjectURL(new Blob([bytes], { type: r.mime || 'application/pdf' }));
-        const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-        if (ios) { if (!window.open(url, '_blank')) location.href = url; }
-        else { const a = document.createElement('a'); a.href = url; a.download = r.nombre || 'documento.pdf'; document.body.appendChild(a); a.click(); a.remove(); }
-        setTimeout(() => URL.revokeObjectURL(url), 120000);
+        rrhhMostrarPdf(r);
       } catch (e) {
         if (e.message !== 'auth') showMobToast('No se pudo conectar con la plataforma C3.', 'error');
       } finally {
@@ -2397,6 +2520,7 @@
       icon?.classList.add('fa-spin');
       try {
         const data = await postToServer({ action: 'syncCatalog' });
+        if (data && data.ok && typeof data.firmasPendientes === 'number') { appState.firmasPendientes = data.firmasPendientes; actualizarBadgeRrhh(); }
         if (data && data.ok && data.user && appState.currentUser) {
           appState.currentUser = sanitizeUser(data.user);
           await C3OfflineDB.set('c3_current_user', appState.currentUser);
