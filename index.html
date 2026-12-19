@@ -1368,7 +1368,7 @@
     function renderFirmasRrhh() {
       const cont = document.getElementById('rrhh-firmas'); if (!cont) return;
       const lista = (rrhh.firmas || []).slice().sort((a, b) => (a.estado === 'Abierta' && a.miEstado !== 'Firmado' ? 0 : 1) - (b.estado === 'Abierta' && b.miEstado !== 'Firmado' ? 0 : 1) || String(b.creadoEn).localeCompare(String(a.creadoEn)));
-      if (!lista.length) { cont.innerHTML = '<p class="text-[13px] text-c3-text2">No tienes solicitudes de firma.</p>'; return; }
+      if (!lista.length) { cont.innerHTML = '<p class="text-[13px] text-c3-text2"><i class="fa-solid fa-circle-check text-c3-okfg mr-1"></i>No tienes documentos pendientes de firma.</p>'; return; }
       cont.innerHTML = lista.map(f => {
         const abierta = f.estado === 'Abierta';
         const estado = f.estado === 'Liberado' ? pill('Documento liberado', 'ok')
@@ -1401,7 +1401,8 @@
     }
     function firmaRrhhActualizar(sol) {
       if (!sol) return;
-      rrhh.firmas = (rrhh.firmas || []).map(f => f.id === sol.id ? sol : f);
+      // Act. 26: una vez firmado, el documento desaparece de la APP (queda solo en la plataforma)
+      rrhh.firmas = (rrhh.firmas || []).map(f => f.id === sol.id ? sol : f).filter(f => f.estado === 'Abierta' && f.miEstado !== 'Firmado');
       appState.firmasPendientes = rrhh.firmas.filter(f => f.estado === 'Abierta' && f.miEstado !== 'Firmado').length; actualizarBadgeRrhh();
       renderFirmasRrhh();
     }
@@ -1442,7 +1443,7 @@
       if (!r) return;
       closeModal('modal-firmar-doc');
       firmaRrhhActualizar(r.solicitud);
-      showMobToast(`Documento firmado · Código ${r.solicitud.codigo}`, 'success');
+      showMobToast(`Documento firmado · Código ${r.solicitud.codigo}. Quedó registrado en la plataforma.`, 'success');
     }
 
     async function rrhhAbrirDoc(id, btn) {
