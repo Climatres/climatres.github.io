@@ -521,6 +521,44 @@
         <div id="ordenes-cards-list" class="space-y-2.5"></div>
       </section>
 
+      <!-- VISTA RRHH (Act. 24): documentos personales, protegidos con la contraseña -->
+      <section id="tab-view-rrhh" class="hidden space-y-3">
+        <div>
+          <p class="text-xs font-medium text-c3-text2">Recursos Humanos</p>
+          <h3 class="text-lg font-bold">Mis documentos</h3>
+        </div>
+        <div id="rrhh-bloqueado" class="bg-c3-surface border border-c3-border rounded-xl p-5 space-y-3">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-full bg-c3-soft text-c3-action flex items-center justify-center shrink-0"><i class="fa-solid fa-lock"></i></div>
+            <p class="text-[13px] leading-snug text-c3-text2">Por seguridad, vuelve a escribir tu <b class="text-c3-text">contraseña</b>. El acceso dura <b class="text-c3-text">15 minutos</b>.</p>
+          </div>
+          <form onsubmit="event.preventDefault(); rrhhIngresar()" class="space-y-3">
+            <input type="password" id="rrhh-pass" autocomplete="current-password" placeholder="Tu contraseña" class="w-full h-12 px-3.5 bg-c3-bg border border-c3-border rounded-xl text-[15px]">
+            <p id="rrhh-error" class="hidden text-[13px] font-semibold text-c3-err"></p>
+            <button type="submit" id="rrhh-btn-entrar" class="w-full h-12 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-unlock-keyhole mr-1.5"></i>Ingresar a RRHH</button>
+          </form>
+          <p class="text-[12px] text-c3-text2"><i class="fa-solid fa-wifi mr-1"></i>Este módulo necesita internet. Tus documentos no se guardan en el teléfono.</p>
+        </div>
+        <div id="rrhh-abierto" class="hidden space-y-3">
+          <div class="bg-c3-surface border border-c3-border rounded-xl p-4 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <p id="rrhh-nombre" class="text-[15px] font-bold truncate"></p>
+              <p id="rrhh-rut" class="text-[13px] text-c3-text2"></p>
+            </div>
+            <div class="text-right shrink-0">
+              <p class="text-[11px] text-c3-text2">Sesión RRHH</p>
+              <p id="rrhh-reloj" class="text-[15px] font-bold font-mono">15:00</p>
+            </div>
+          </div>
+          <div id="rrhh-docs" class="space-y-3"></div>
+          <div class="bg-c3-surface border border-c3-border rounded-xl p-4">
+            <h4 class="text-[15px] font-bold"><i class="fa-solid fa-file-signature mr-1.5 text-c3-action"></i>Solicitudes de firma</h4>
+            <p class="text-[13px] text-c3-text2 mt-1">Próximamente: aquí verás los documentos que Climatres te pida leer y firmar.</p>
+          </div>
+          <button type="button" onclick="rrhhBloquear(true)" class="w-full h-11 border border-c3-border bg-c3-surface text-c3-text2 font-semibold text-sm rounded-xl"><i class="fa-solid fa-lock mr-1.5"></i>Cerrar RRHH</button>
+        </div>
+      </section>
+
       <!-- =================================================================== -->
       <!-- VISTA 5: NUBE Y PERFIL                                              -->
       <!-- =================================================================== -->
@@ -530,7 +568,7 @@
 
     <!-- NAVEGACIÓN INFERIOR -->
     <nav class="fixed bottom-0 inset-x-0 z-30 bg-c3-surface border-t border-c3-border max-w-lg mx-auto safe-bottom-bar">
-      <div class="grid grid-cols-4 text-[11px]">
+      <div id="bnav-grid" class="grid text-[11px]" style="grid-template-columns:repeat(5, minmax(0, 1fr))">
         <button id="bnav-inicio" onclick="navegarBarra('inicio')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-action font-bold">
           <i class="fa-solid fa-house text-base"></i><span>Inicio</span>
           <span id="bnav-borr-badge" class="hidden absolute top-1 right-[24%] min-w-[18px] h-[18px] px-1 rounded-full bg-c3-err text-white text-[10px] font-bold flex items-center justify-center">0</span>
@@ -546,6 +584,9 @@
         <button id="bnav-ordenes" onclick="navegarBarra('ordenes')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-text2 font-medium">
           <i class="fa-solid fa-screwdriver-wrench text-base"></i><span>Órdenes</span>
           <span id="bnav-ord-badge" class="hidden absolute top-1 right-[24%] min-w-[18px] h-[18px] px-1 rounded-full bg-c3-warnfg text-white text-[10px] font-bold flex items-center justify-center">0</span>
+        </button>
+        <button id="bnav-rrhh" onclick="navegarBarra('rrhh')" class="relative min-h-14 py-2 flex flex-col items-center justify-center gap-1 text-c3-text2 font-medium">
+          <i class="fa-solid fa-id-badge text-base"></i><span>RRHH</span>
         </button>
       </div>
     </nav>
@@ -1193,11 +1234,112 @@
       const u = appState.currentUser || {};
       document.getElementById('header-tech-name').innerText = u.nombre || 'Técnico';
       refreshHomeBadgesAndCounts();
-      switchMobileTab('inicio');
+      aplicarModulosApp();
+      switchMobileTab(primerModulo());
       if (appState.gasUrl && navigator.onLine) syncAllPendingWithServer(true);
     }
 
+    // ===== Act. 24: módulos permitidos y RRHH =====
+    const MODULOS_APP = ['inicio', 'preventivo', 'historial', 'ordenes', 'rrhh'];
+    function modulosPermitidos() {
+      const m = appState.currentUser && appState.currentUser.modulosApp;
+      const lista = Array.isArray(m) ? MODULOS_APP.filter(x => m.includes(x)) : MODULOS_APP.slice();
+      return lista.length ? lista : ['inicio'];
+    }
+    function moduloPermitido(tab) { return modulosPermitidos().includes(tab); }
+    function primerModulo() { return modulosPermitidos()[0]; }
+    function aplicarModulosApp() {
+      const ok = modulosPermitidos();
+      MODULOS_APP.forEach(t => document.getElementById('bnav-' + t)?.classList.toggle('hidden', !ok.includes(t)));
+      const g = document.getElementById('bnav-grid'); if (g) g.style.gridTemplateColumns = `repeat(${ok.length}, minmax(0, 1fr))`;
+      if (!ok.includes('rrhh')) rrhhBloquear(false);
+      const visible = ['inicio', 'preventivo', 'historial', 'ordenes', 'rrhh'].find(t => !document.getElementById('tab-view-' + t)?.classList.contains('hidden'));
+      if (visible && !ok.includes(visible)) switchMobileTab(ok[0]);
+    }
+
+    const rrhh = { token: '', exp: 0, docs: [], ficha: null, reloj: null };
+    function rrhhAbierto() { return !!rrhh.token && rrhh.exp > Date.now(); }
+    function rrhhBloquear(avisarServidor) {
+      if (avisarServidor && rrhh.token && navigator.onLine) postToServer({ action: 'rrhhCerrar', rrhhToken: rrhh.token }).catch(() => {});
+      rrhh.token = ''; rrhh.exp = 0; rrhh.docs = []; rrhh.ficha = null;
+      if (rrhh.reloj) { clearInterval(rrhh.reloj); rrhh.reloj = null; }
+      const d = document.getElementById('rrhh-docs'); if (d) d.innerHTML = '';
+      renderRrhhView();
+    }
+    function renderRrhhView() {
+      const abierto = rrhhAbierto();
+      document.getElementById('rrhh-bloqueado')?.classList.toggle('hidden', abierto);
+      document.getElementById('rrhh-abierto')?.classList.toggle('hidden', !abierto);
+      if (!abierto) return;
+      document.getElementById('rrhh-nombre').innerText = rrhh.ficha?.nombre || appState.currentUser?.nombre || '';
+      document.getElementById('rrhh-rut').innerText = [rrhh.ficha?.rut ? 'RUT ' + rrhh.ficha.rut : '', rrhh.ficha?.cargo || ''].filter(Boolean).join(' · ');
+      const grupos = [['contratos', 'Contrato y anexos', 'fa-file-contract'], ['liquidaciones', 'Liquidaciones de sueldo', 'fa-money-check-dollar']];
+      document.getElementById('rrhh-docs').innerHTML = rrhh.vinculado === false
+        ? `<div class="bg-c3-surface border border-c3-border rounded-xl p-4 text-[13px] text-c3-text2"><i class="fa-solid fa-circle-info mr-1"></i>Aún no tienes ficha en RRHH. Avísale al administrador.</div>`
+        : grupos.map(([k, titulo, icono]) => {
+          const lista = rrhh.docs.filter(d => d.categoria === k).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+          return `<div class="bg-c3-surface border border-c3-border rounded-xl p-4 space-y-2">
+            <h4 class="text-[15px] font-bold"><i class="fa-solid ${icono} mr-1.5 text-c3-action"></i>${titulo} <span class="text-c3-text2 font-medium">(${lista.length})</span></h4>
+            ${lista.length ? lista.map(d => `<button type="button" onclick="rrhhAbrirDoc('${esc(d.id)}', this)" class="w-full min-h-12 px-3 py-2 rounded-xl border border-c3-border bg-c3-bg text-left flex items-center gap-3">
+                <i class="fa-regular fa-file-pdf text-c3-err text-lg"></i>
+                <span class="flex-1 min-w-0"><span class="block text-sm font-semibold truncate">${esc(d.nombre)}</span>${d.fecha ? `<span class="block text-[12px] text-c3-text2">${esc(d.fecha.split('-').reverse().join('-'))}</span>` : ''}</span>
+                <span class="text-c3-action text-sm font-bold">Abrir</span></button>`).join('')
+              : '<p class="text-[13px] text-c3-text2">Sin documentos por ahora.</p>'}
+          </div>`;
+        }).join('');
+    }
+    function rrhhRelojTick() {
+      const resta = rrhh.exp - Date.now();
+      if (resta <= 0) { rrhhBloquear(false); if (!document.getElementById('tab-view-rrhh').classList.contains('hidden')) showMobToast('Tu sesión de RRHH terminó. Vuelve a ingresar tu contraseña.', 'info'); return; }
+      const el = document.getElementById('rrhh-reloj');
+      if (el) el.innerText = `${Math.floor(resta / 60000)}:${pad2(Math.floor(resta % 60000 / 1000))}`;
+    }
+    async function rrhhIngresar() {
+      const inp = document.getElementById('rrhh-pass'), err = document.getElementById('rrhh-error'), btn = document.getElementById('rrhh-btn-entrar');
+      err.classList.add('hidden');
+      if (!navigator.onLine || !appState.gasUrl) { err.innerText = 'Necesitas internet para entrar a RRHH.'; err.classList.remove('hidden'); return; }
+      if (!inp.value) { err.innerText = 'Escribe tu contraseña.'; err.classList.remove('hidden'); return; }
+      btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Verificando…';
+      try {
+        const r = await postToServer({ action: 'rrhhAbrir', password: inp.value });
+        if (!r || !r.ok) { err.innerText = (r && r.error) || 'No se pudo verificar.'; err.classList.remove('hidden'); inp.value = ''; inp.focus(); return; }
+        rrhh.token = r.rrhhToken; rrhh.exp = Date.now() + 15 * 60000 - 5000; rrhh.ficha = r.ficha || null;
+        inp.value = '';
+        const d = await postToServer({ action: 'rrhhDocs', rrhhToken: rrhh.token });
+        rrhh.docs = (d && d.ok && d.docs) || []; rrhh.vinculado = d && d.ok ? d.vinculado : true;
+        if (rrhh.reloj) clearInterval(rrhh.reloj);
+        rrhh.reloj = setInterval(rrhhRelojTick, 1000); rrhhRelojTick();
+        renderRrhhView();
+      } catch (e) {
+        if (e.message !== 'auth') { err.innerText = 'No se pudo conectar con la plataforma C3.'; err.classList.remove('hidden'); }
+      } finally {
+        btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-unlock-keyhole mr-1.5"></i>Ingresar a RRHH';
+      }
+    }
+    async function rrhhAbrirDoc(id, btn) {
+      if (!rrhhAbierto()) { rrhhBloquear(false); return; }
+      const etiqueta = btn.querySelector('span:last-child'), antes = etiqueta.innerHTML;
+      etiqueta.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>'; btn.disabled = true;
+      try {
+        const r = await postToServer({ action: 'rrhhArchivo', rrhhToken: rrhh.token, docId: id });
+        if (r && r.rrhhExpirado) { rrhhBloquear(false); showMobToast(r.error, 'info'); return; }
+        if (!r || !r.ok) { showMobToast((r && r.error) || 'No se pudo abrir el documento', 'error'); return; }
+        const bin = atob(r.base64), bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const url = URL.createObjectURL(new Blob([bytes], { type: r.mime || 'application/pdf' }));
+        const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        if (ios) { if (!window.open(url, '_blank')) location.href = url; }
+        else { const a = document.createElement('a'); a.href = url; a.download = r.nombre || 'documento.pdf'; document.body.appendChild(a); a.click(); a.remove(); }
+        setTimeout(() => URL.revokeObjectURL(url), 120000);
+      } catch (e) {
+        if (e.message !== 'auth') showMobToast('No se pudo conectar con la plataforma C3.', 'error');
+      } finally {
+        etiqueta.innerHTML = antes; btn.disabled = false;
+      }
+    }
+
     async function handleMobileLogout() {
+      rrhhBloquear(false);
       soltarBorradorActual();
       await colaBorradores;
       await stopCameraQRScanner();
@@ -1214,11 +1356,12 @@
     function switchMobileTab(tab) {
       stopCameraQRScanner();
       if (tab !== 'checklist' && borradorActivo && soltarBorradorActual()) showMobToast('Quedó guardado en "Informes en curso"', 'info');
-      ['inicio', 'checklist', 'preventivo', 'historial', 'ordenes'].forEach(v =>
+      if (tab !== 'checklist' && !moduloPermitido(tab)) tab = primerModulo();
+      ['inicio', 'checklist', 'preventivo', 'historial', 'ordenes', 'rrhh'].forEach(v =>
         document.getElementById(`tab-view-${v}`)?.classList.add('hidden'));
       document.getElementById(`tab-view-${tab}`)?.classList.remove('hidden');
 
-      ['inicio', 'preventivo', 'historial', 'ordenes'].forEach(navId => {
+      ['inicio', 'preventivo', 'historial', 'ordenes', 'rrhh'].forEach(navId => {
         const btn = document.getElementById(`bnav-${navId}`);
         if (!btn) return;
         const active = navId === tab;
@@ -1232,6 +1375,7 @@
       if (tab === 'historial') renderHistorialView();
       if (tab === 'preventivo') renderPreventivoView();
       if (tab === 'ordenes') renderOrdenesView();
+      if (tab === 'rrhh') renderRrhhView();
       window.scrollTo(0, 0);
     }
 
@@ -2253,6 +2397,12 @@
       icon?.classList.add('fa-spin');
       try {
         const data = await postToServer({ action: 'syncCatalog' });
+        if (data && data.ok && data.user && appState.currentUser) {
+          appState.currentUser = sanitizeUser(data.user);
+          await C3OfflineDB.set('c3_current_user', appState.currentUser);
+          document.getElementById('header-tech-name').innerText = appState.currentUser.nombre || 'Técnico';
+          aplicarModulosApp();
+        }
         if (data && data.ok && data.catalog) {
           await markCatalogSynced();
           await applyServerCatalog(data.catalog);
