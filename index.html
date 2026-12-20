@@ -311,7 +311,8 @@
                 </div>
                 <div>
                   <label for="exp-tipo" class="block text-xs font-medium text-c3-text2 mb-1.5">Tipo de equipo *</label>
-                  <input type="text" id="exp-tipo" placeholder="Ej: Split muro" class="w-full h-12 px-3.5 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text placeholder:text-c3-text2/60 focus:outline-none focus:border-c3-action focus:ring-1 focus:ring-c3-action">
+                  <select id="exp-tipo-sel" onchange="expTipoCambio()" class="w-full h-12 px-3 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text focus:outline-none focus:border-c3-action"></select>
+                  <input type="text" id="exp-tipo" placeholder="Escribe el tipo de equipo" class="hidden mt-2 w-full h-12 px-3.5 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text placeholder:text-c3-text2/60 focus:outline-none focus:border-c3-action focus:ring-1 focus:ring-c3-action">
                 </div>
               </div>
               <div class="grid grid-cols-2 gap-2.5">
@@ -1462,6 +1463,27 @@
       }
     }
 
+    // ===== Act. 27: tipo de equipo en Cliente Express (lista + Otros) =====
+    const TIPOS_EQUIPO_BASE = ['Chiller', 'Torres de enfriamiento', 'Eq. de precisión', 'Split', 'Fancoil', 'VRF unidad exterior', 'VRF unidad interior',
+      'UMA', 'Ventilador presurizador VP', 'Compacta (rooftop) / Ventana', 'Compacta enfriada por agua', 'Caja CVV',
+      'Ventilador inyector Vin / ventilador extractor Vex', 'Caldera', 'Tablero Climatización / TD-Clima', 'VRF Caja HR', 'Eq. Portátil'];
+    const tipoNorm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').replace(/\s*\/\s*/g, '/').trim();
+    function tiposEquipo() { return Array.isArray(appState.tiposEquipo) && appState.tiposEquipo.length ? appState.tiposEquipo : TIPOS_EQUIPO_BASE; }
+    function expTipoPreparar() {
+      const sel = document.getElementById('exp-tipo-sel'), inp = document.getElementById('exp-tipo'); if (!sel || !inp) return;
+      sel.innerHTML = '<option value="">Selecciona el tipo de equipo</option>' + tiposEquipo().map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('') + '<option value="__otros__">Otros (escribir)</option>';
+      const v = inp.value.trim(), canon = tiposEquipo().find(t => tipoNorm(t) === tipoNorm(v));
+      sel.value = canon || (v ? '__otros__' : '');
+      if (canon) inp.value = canon;
+      inp.classList.toggle('hidden', sel.value !== '__otros__');
+    }
+    function expTipoCambio() {
+      const sel = document.getElementById('exp-tipo-sel'), inp = document.getElementById('exp-tipo');
+      if (sel.value === '__otros__') { inp.value = ''; inp.classList.remove('hidden'); inp.focus(); }
+      else { inp.value = sel.value; inp.classList.add('hidden'); }
+      programarBorrador();
+    }
+
     async function handleMobileLogout() {
       rrhhBloquear(false);
       soltarBorradorActual();
@@ -1602,6 +1624,7 @@
         document.getElementById('exp-direccion').value = editChk?.expressData?.direccion || '';
         document.getElementById('exp-ubicacion').value = editChk?.expressData?.ubicacion || '';
         document.getElementById('exp-tipo').value = editChk?.expressData?.tipoEquipo || '';
+        expTipoPreparar();
         document.getElementById('exp-cantidad').value = editChk?.expressData?.cantidadEquipos || 1;
         document.getElementById('exp-tecnico').value = appState.currentUser?.nombre || 'Técnico Climatres';
 
@@ -2559,6 +2582,7 @@
       if (catalog.Mantenimiento_Gantt_Corr) appState.ganttCorrectivos = catalog.Mantenimiento_Gantt_Corr;
       if (catalog.Mantenimiento_Gantt_Prev) appState.ganttPreventivos = catalog.Mantenimiento_Gantt_Prev;
       if (catalog.Preventivos_Hechos) appState.preventivosHechos = catalog.Preventivos_Hechos;
+      if (Array.isArray(catalog.Tipos_Equipo) && catalog.Tipos_Equipo.length) appState.tiposEquipo = catalog.Tipos_Equipo;
       mergePendingIntoCatalog();
       await saveCatalogAndOutboxToIndexedDB();
       refreshHomeBadgesAndCounts();
@@ -3050,11 +3074,11 @@
     function prevEstado(e) { prevF.estado = e; renderPreventivoView(); }
     function renderPreventivoView() {
       const sel = document.getElementById('prev-mes');
-      // Desde 12 meses atrás hasta 12 meses adelante, agrupados por año
+      // Act. 27: solo el mes actual y el siguiente
       const hoyK = mesActualKey(), a0 = Number(hoyK.slice(0, 4)), m0 = Number(hoyK.slice(5, 7)) - 1;
       const actual = sel.value || hoyK;
       const grupos = {};
-      for (let d = -12; d <= 12; d++) { const t = a0 * 12 + m0 + d, a = Math.floor(t / 12), mm = t % 12; (grupos[a] = grupos[a] || []).push(`<option value="${a}-${pad2(mm + 1)}">${MESES_ES[mm]} ${a}</option>`); }
+      for (let d = 0; d <= 1; d++) { const t = a0 * 12 + m0 + d, a = Math.floor(t / 12), mm = t % 12; (grupos[a] = grupos[a] || []).push(`<option value="${a}-${pad2(mm + 1)}">${MESES_ES[mm]} ${a}</option>`); }
       sel.innerHTML = Object.keys(grupos).sort().map(a => `<optgroup label="${a}">${grupos[a].join('')}</optgroup>`).join('');
       sel.value = [...sel.options].some(o => o.value === actual) ? actual : hoyK;
       const todos = preventivosDelMes(sel.value);
@@ -3198,11 +3222,13 @@
 
     function renderOrdenesView() {
       const container = document.getElementById('ordenes-cards-list');
-      if (appState.ganttCorrectivos.length === 0) {
-        container.innerHTML = '<div class="p-8 text-center bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text2">Sin órdenes puntuales asignadas.</div>';
+      // Act. 27: una orden cerrada desaparece de la APP (queda en la plataforma)
+      const abiertas = appState.ganttCorrectivos.filter(o => o.estado !== 'Cerrado');
+      if (abiertas.length === 0) {
+        container.innerHTML = '<div class="p-8 text-center bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text2">Sin órdenes pendientes.</div>';
         return;
       }
-      container.innerHTML = appState.ganttCorrectivos.map(ord => {
+      container.innerHTML = abiertas.map(ord => {
         const isClosed = ord.estado === 'Cerrado';
         return `
           <div class="bg-c3-surface border border-c3-border rounded-xl p-4 space-y-2">
