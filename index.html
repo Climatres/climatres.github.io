@@ -290,7 +290,7 @@
               <div class="col-span-2"><span class="text-xs text-c3-text2 block">Dirección</span><strong id="a1-direccion" class="font-semibold">-</strong></div>
               <div><span class="text-xs text-c3-text2 block">Activo</span><strong id="a1-activo" class="font-semibold">-</strong></div>
               <div><span class="text-xs text-c3-text2 block">Ubicación / zona</span><strong id="a1-ubicacion" class="font-semibold">-</strong></div>
-              <div><span class="text-xs text-c3-text2 block">Equipo</span><strong id="a1-equipo" class="font-semibold">-</strong></div>
+              <div><span class="text-xs text-c3-text2 block">Equipo · código interno</span><strong id="a1-equipo" class="font-semibold">-</strong></div>
               <div><span class="text-xs text-c3-text2 block">Técnico</span><strong id="a1-tecnico" class="font-semibold">-</strong></div>
             </div>
 
@@ -1598,6 +1598,9 @@
       }
     }
 
+    // Act. 28: "código interno" (campo serie): cómo el cliente conoce al equipo
+    function codigoInterno(eq) { const v = String((eq && eq.serie) || '').trim(); return /^(s\/?n|no especificado|-|n\/a)$/i.test(v) ? '' : v; }
+
     // ===== Act. 27: tipo de equipo en Cliente Express (lista + Otros) =====
     const TIPOS_EQUIPO_BASE = ['Chiller', 'Torres de enfriamiento', 'Eq. de precisión', 'Split', 'Fancoil', 'VRF unidad exterior', 'VRF unidad interior',
       'UMA', 'Ventilador presurizador VP', 'Compacta (rooftop) / Ventana', 'Compacta enfriada por agua', 'Caja CVV',
@@ -2133,7 +2136,7 @@
       document.getElementById('a1-direccion').innerText = cli?.direccion || '-';
       document.getElementById('a1-activo').innerText = eq.activo;
       document.getElementById('a1-ubicacion').innerText = `${eq.ubicacion} / ${eq.zona}`;
-      document.getElementById('a1-equipo').innerText = `${eq.tipo} (${eq.marca})`;
+      document.getElementById('a1-equipo').innerText = [eq.tipo, codigoInterno(eq)].filter(Boolean).join(' · ') || '-';
       document.getElementById('a1-tecnico').innerText = appState.currentUser?.nombre || 'Técnico';
 
       const assigned = eq.checklistsAsignados || [];
@@ -3087,7 +3090,7 @@
         doc.autoTable({ startY: y, theme: 'grid', styles: { fontSize: 8.5, cellPadding: 1.8 }, columnStyles: { 0: { fontStyle: 'bold', fillColor: [244, 247, 250], cellWidth: 38 } },
           body: [['Cliente', l.cliente], ['RUT', cli.rut || c.expressData?.rut || '-'], ['Dirección', cli.direccion || c.expressData?.direccion || '-'],
             ['Ubicación / zona', [l.ubicacion, l.zona].filter(Boolean).join(' / ') || '-'],
-            ['Equipo', c.isExpress ? (c.expressData?.tipoEquipo || 'Express') : `${c.equipCode} · ${[eq.tipo, eq.marca, eq.modelo, eq.capacidad].filter(Boolean).join(' · ')}`],
+            ['Equipo', c.isExpress ? (c.expressData?.tipoEquipo || 'Express') : `${c.equipCode} · ${[eq.tipo, codigoInterno(eq), eq.capacidad].filter(x => x && !/^no especificado$/i.test(x)).join(' · ')}`],
             ['Checklist', `${c.checklistName} (${c.classification || '-'})`], ['Tipo de mantenimiento', c.tipoMantenimiento || '-'], ['Técnico', c.technician || '-'], ['Fecha', c.date], ['Estado de visado', c.visado || 'Pendiente']] });
         y = sec(doc.lastAutoTable.finalY + 8, 'Área 2 · Detalle del trabajo');
         doc.autoTable({ startY: y, theme: 'grid', headStyles: cab, styles: { fontSize: 8.5, cellPadding: 1.8 }, columnStyles: { 1: { cellWidth: 70 } },
