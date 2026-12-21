@@ -552,6 +552,28 @@
             </div>
           </div>
           <div id="rrhh-docs" class="space-y-3"></div>
+          <div class="bg-c3-surface border border-c3-border rounded-xl p-4 space-y-3">
+            <h4 class="text-[15px] font-bold"><i class="fa-solid fa-umbrella-beach mr-1.5 text-c3-action"></i>Vacaciones</h4>
+            <div id="vac-saldo" class="text-[13px] text-c3-text2">Cargando…</div>
+            <div id="vac-form" class="hidden space-y-2.5">
+              <div class="grid grid-cols-2 gap-2.5">
+                <div><label for="vac-desde" class="block text-xs font-medium text-c3-text2 mb-1">Primer día</label>
+                  <input type="date" id="vac-desde" oninput="vacPrevisualizar()" class="w-full h-12 px-3 bg-c3-bg border border-c3-border rounded-xl text-[15px]"></div>
+                <div><label for="vac-dias" class="block text-xs font-medium text-c3-text2 mb-1">Días hábiles</label>
+                  <input type="number" id="vac-dias" min="1" step="1" inputmode="numeric" oninput="vacPrevisualizar()" class="w-full h-12 px-3 bg-c3-bg border border-c3-border rounded-xl text-[15px]"></div>
+              </div>
+              <p id="vac-preview" class="text-[13px] leading-snug"></p>
+              <button type="button" id="vac-btn" onclick="vacSolicitar()" disabled class="w-full h-12 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-paper-plane mr-1.5"></i>Solicitar vacaciones</button>
+            </div>
+            <div id="vac-mis" class="space-y-2"></div>
+            <div>
+              <p class="text-xs text-c3-text2 mb-1.5"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#2563EB;vertical-align:-1px"></span> Tus días ·
+                <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#F87171;vertical-align:-1px"></span> Tomado ·
+                <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#FB923C;vertical-align:-1px"></span> Solo 1 día ·
+                <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#22C55E;vertical-align:-1px"></span> Tu selección</p>
+              <div id="vac-cal" class="space-y-1.5"></div>
+            </div>
+          </div>
           <div class="bg-c3-surface border border-c3-border rounded-xl p-4 space-y-2.5">
             <h4 class="text-[15px] font-bold"><i class="fa-solid fa-file-signature mr-1.5 text-c3-action"></i>Solicitudes de firma</h4>
             <div id="rrhh-firmas" class="space-y-2.5"><p class="text-[13px] text-c3-text2">Cargando…</p></div>
@@ -1283,7 +1305,7 @@
     function rrhhAbierto() { return !!rrhh.token && rrhh.exp > Date.now(); }
     function rrhhBloquear(avisarServidor) {
       if (avisarServidor && rrhh.token && navigator.onLine) postToServer({ action: 'rrhhCerrar', rrhhToken: rrhh.token }).catch(() => {});
-      rrhh.token = ''; rrhh.exp = 0; rrhh.docs = []; rrhh.ficha = null; rrhh.firmas = null;
+      rrhh.token = ''; rrhh.exp = 0; rrhh.docs = []; rrhh.ficha = null; rrhh.firmas = null; rrhh.vac = null;
       closeModal('modal-firmar-doc');
       if (rrhh.reloj) { clearInterval(rrhh.reloj); rrhh.reloj = null; }
       const d = document.getElementById('rrhh-docs'); if (d) d.innerHTML = '';
@@ -1331,6 +1353,7 @@
         const d = await postToServer({ action: 'rrhhDocs', rrhhToken: rrhh.token });
         rrhh.docs = (d && d.ok && d.docs) || []; rrhh.vinculado = d && d.ok ? d.vinculado : true;
         rrhhCargarFirmas();
+        vacCargar();
         if (rrhh.reloj) clearInterval(rrhh.reloj);
         rrhh.reloj = setInterval(rrhhRelojTick, 1000); rrhhRelojTick();
         renderRrhhView();
@@ -1445,6 +1468,118 @@
       closeModal('modal-firmar-doc');
       firmaRrhhActualizar(r.solicitud);
       showMobToast(`Documento firmado · Código ${r.solicitud.codigo}. Quedó registrado en la plataforma.`, 'success');
+    }
+
+    // ===== Act. 28: Vacaciones =====
+    const vacMesAbierto = {};
+    const vacFmt = d => d ? String(d).split('-').reverse().join('-') : '';
+    const vacTxt = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    function vacHabil(f) { const [a, m, d] = f.split('-').map(Number), w = new Date(a, m - 1, d).getDay(); return w !== 0 && w !== 6 && !(rrhh.vac?.feriados || []).includes(f); }
+    function vacRango(desde, dias) {
+      const out = []; let [a, m, d] = desde.split('-').map(Number), f = new Date(a, m - 1, d), g = 0;
+      while (out.length < dias && g++ < 800) { const t = vacTxt(f); if (vacHabil(t)) out.push(t); f.setDate(f.getDate() + 1); }
+      while (!vacHabil(vacTxt(f)) && g++ < 900) f.setDate(f.getDate() + 1);
+      return { dias: out, hasta: out[out.length - 1], retorno: vacTxt(f) };
+    }
+    async function vacCargar() {
+      try {
+        const r = await postToServer({ action: 'rrhhVacaciones', rrhhToken: rrhh.token });
+        if (r && r.rrhhExpirado) { rrhhBloquear(false); return; }
+        if (!r || !r.ok) { document.getElementById('vac-saldo').innerText = (r && r.error) || 'No se pudo cargar.'; return; }
+        rrhh.vac = r;
+        if (!Object.keys(vacMesAbierto).length) vacMesAbierto[r.hoy.slice(0, 7)] = true;
+        const d = document.getElementById('vac-desde'), [a, m, dd] = r.hoy.split('-').map(Number), man = new Date(a, m - 1, dd + 1);
+        d.min = vacTxt(man);
+        renderVac();
+      } catch (e) { document.getElementById('vac-saldo').innerText = 'No se pudo conectar con la plataforma C3.'; }
+    }
+    function vacPrevisualizar() { renderVacCal(); }
+    // Máx. 2 técnicos por día, y solo si uno tiene 5 días o más y el otro pide 1 día
+    function vacPuedeDia(lista, n) {
+      lista = lista || [];
+      if (!lista.length) return '';
+      if (lista.some(o => o.mio)) return 'propio';
+      if (lista.length >= 2) return 'lleno';
+      return (n === 1 && lista[0].dias >= 5) || (n >= 5 && lista[0].dias === 1) ? '' : 'ocupado';
+    }
+    function vacSeleccion() {
+      const v = rrhh.vac; if (!v) return { ok: false, msg: '' };
+      const desde = document.getElementById('vac-desde').value, dias = Math.floor(Number(document.getElementById('vac-dias').value) || 0);
+      if (!desde || !dias) return { ok: false, msg: '' };
+      if (desde <= v.hoy) return { ok: false, msg: 'El primer día debe ser posterior a hoy.' };
+      if (!vacHabil(desde)) return { ok: false, msg: 'El primer día debe ser hábil (lunes a viernes, no feriado).' };
+      const disp = Math.floor((v.saldo?.disponible || 0) + 1e-9);
+      if (dias > disp) return { ok: false, msg: `Solo tienes ${disp} día(s) disponibles.` };
+      const rg = vacRango(desde, dias);
+      for (const x of rg.dias) {
+        const mot = vacPuedeDia(v.ocupados[x], dias);
+        if (mot === 'propio') return { ok: false, rg, msg: `El ${vacFmt(x)} ya está en otra solicitud tuya.` };
+        if (mot === 'lleno') return { ok: false, rg, msg: `El ${vacFmt(x)} ya tiene 2 técnicos de vacaciones. Elige otras fechas.` };
+        if (mot) return { ok: false, rg, msg: `El ${vacFmt(x)} ya está tomado. Solo puedes coincidir pidiendo 1 día con alguien que tenga 5 días o más.` };
+      }
+      return { ok: true, rg, msg: `Del <b>${vacFmt(desde)}</b> al <b>${vacFmt(rg.hasta)}</b> · vuelves el <b>${vacFmt(rg.retorno)}</b>` };
+    }
+    function renderVac() {
+      const v = rrhh.vac; if (!v) return;
+      const s = v.saldo;
+      document.getElementById('vac-saldo').innerHTML = !s ? 'No estás en la nómina de técnicos.' : !v.tieneIngreso ? '<span class="text-c3-warnfg">Falta tu fecha de ingreso en RRHH. Avísale al administrador.</span>'
+        : `<div class="gap-2 text-center" style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr))">
+            <div class="p-2 rounded-xl bg-c3-bg border border-c3-border"><div class="text-lg font-bold text-c3-okfg">${Math.floor(s.disponible + 1e-9)}</div><div class="text-[11px]">Disponibles</div></div>
+            <div class="p-2 rounded-xl bg-c3-bg border border-c3-border"><div class="text-lg font-bold">${(Math.round(s.saldo * 100) / 100).toLocaleString('es-CL')}</div><div class="text-[11px]">Saldo</div></div>
+            <div class="p-2 rounded-xl bg-c3-bg border border-c3-border"><div class="text-lg font-bold text-c3-warnfg">${s.pendientes}</div><div class="text-[11px]">Pendientes</div></div></div>`;
+      document.getElementById('vac-form').classList.toggle('hidden', !(s && v.tieneIngreso));
+      const col = { Pendiente: 'warn', Aprobada: 'ok', Rechazada: 'err', Anulada: 'info' };
+      const mis = v.solicitudes.filter(x => x.estado !== 'Anulada' || x.creadoEn > new Date(Date.now() - 30 * 864e5).toISOString());
+      document.getElementById('vac-mis').innerHTML = mis.map(x => `<div class="p-3 rounded-xl border border-c3-border bg-c3-bg space-y-1">
+          <div class="flex items-center justify-between gap-2"><span class="text-sm font-bold">${x.dias} día(s) · ${vacFmt(x.desde)} al ${vacFmt(x.hasta)}</span>${pill(x.estado, col[x.estado] || 'info')}</div>
+          <p class="text-[12px] text-c3-text2">Retorno ${vacFmt(x.retorno)}${x.motivo ? ' · ' + esc(x.motivo) : ''}${x.estado === 'Aprobada' ? ' · El documento de aprobación te llega en "Solicitudes de firma".' : ''}</p>
+          ${x.estado === 'Pendiente' ? `<button type="button" onclick="vacAnular('${esc(x.id)}', this)" class="h-10 px-3 border border-c3-border rounded-xl text-sm font-semibold text-c3-err">Anular solicitud</button>` : ''}
+        </div>`).join('');
+      renderVacCal();
+    }
+    function renderVacCal() {
+      const v = rrhh.vac; if (!v) return;
+      const sel = vacSeleccion(), marca = new Set(sel.rg ? sel.rg.dias : []);
+      const pv = document.getElementById('vac-preview'); pv.innerHTML = sel.msg; pv.className = 'text-[13px] leading-snug ' + (sel.ok ? 'text-c3-text' : 'text-c3-err');
+      const vb = document.getElementById('vac-btn'); vb.disabled = !sel.ok; vb.style.opacity = sel.ok ? '1' : '.4';
+      const [a0, m0] = v.hoy.split('-').map(Number), nombres = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+      let html = '';
+      for (let k = 0; k < 12; k++) {
+        const t = (m0 - 1) + k, a = a0 + Math.floor(t / 12), m = t % 12, key = `${a}-${pad2(m + 1)}`, abierto = !!vacMesAbierto[key];
+        const tomados = Object.keys(v.ocupados).filter(x => x.startsWith(key)).length;
+        let grid = '';
+        if (abierto) {
+          const n = new Date(a, m + 1, 0).getDate(), off = (new Date(a, m, 1).getDay() + 6) % 7;
+          grid = '<div class="gap-1 mt-2 text-center text-[11px]" style="display:grid; grid-template-columns:repeat(7, minmax(0, 1fr))">' + ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<div class="text-c3-text2 font-semibold">${x}</div>`).join('') + '<div></div>'.repeat(off) +
+            Array.from({ length: n }, (_, i) => {
+              const f = `${key}-${pad2(i + 1)}`, lista = v.ocupados[f] || [], hab = vacHabil(f);
+              const mio = lista.some(o => o.mio), otros = lista.filter(o => !o.mio);
+              const unDia = !mio && otros.length === 1 && otros[0].dias >= 5;   // se puede sumar pidiendo 1 día
+              const lleno = !mio && otros.length && !unDia;
+              const bg = marca.has(f) ? '#22C55E' : mio ? '#2563EB' : lleno ? '#F87171' : unDia ? '#FB923C' : hab ? 'transparent' : 'rgba(148,163,184,.25)';
+              const fg = marca.has(f) || lista.length ? '#fff' : hab ? '' : '#94A3B8';
+              const tit = lista.length ? lista.map(o => o.nombre + ' (' + o.estado + ')').join(' + ') + (unDia ? ' · puedes pedir solo 1 día aquí' : '') : hab ? '' : 'No hábil';
+              return `<div title="${esc(tit)}" onclick="${hab && !mio && !lleno && f > v.hoy ? `document.getElementById('vac-desde').value='${f}'; vacPrevisualizar()` : ''}" style="height:32px; line-height:32px; border-radius:8px; background:${bg}; color:${fg}; ${otros.length ? 'font-weight:700' : ''}" class="border border-c3-border">${i + 1}</div>`;
+            }).join('') + '</div>';
+        }
+        html += `<div class="rounded-xl border border-c3-border ${abierto ? 'p-3' : 'px-3 py-2.5'}">
+          <button type="button" onclick="vacMesAbierto['${key}'] = !vacMesAbierto['${key}']; renderVacCal()" class="w-full flex items-center justify-between text-sm font-semibold"><span><i class="fa-solid ${abierto ? 'fa-chevron-down' : 'fa-chevron-right'} mr-2 text-c3-text2"></i>${nombres[m]} ${a}</span><span class="text-[12px] text-c3-text2 font-normal">${tomados ? tomados + ' día(s) tomados' : 'Libre'}</span></button>${grid}</div>`;
+      }
+      document.getElementById('vac-cal').innerHTML = html;
+    }
+    async function vacSolicitar() {
+      const sel = vacSeleccion(); if (!sel.ok) return;
+      const btn = document.getElementById('vac-btn');
+      const r = await firmaRrhhLlamar({ action: 'rrhhVacSolicitar', desde: document.getElementById('vac-desde').value, dias: Number(document.getElementById('vac-dias').value) }, btn);
+      if (!r) return;
+      showMobToast('Solicitud enviada. Te avisaremos cuando sea aprobada.', 'success');
+      document.getElementById('vac-desde').value = ''; document.getElementById('vac-dias').value = '';
+      vacCargar();
+    }
+    async function vacAnular(id, btn) {
+      if (btn.dataset.ok !== '1') { btn.dataset.ok = '1'; btn.innerText = '¿Anular? Toca de nuevo'; setTimeout(() => { if (btn.isConnected) { btn.dataset.ok = ''; btn.innerText = 'Anular solicitud'; } }, 4000); return; }
+      const r = await firmaRrhhLlamar({ action: 'rrhhVacAnular', id }, btn);
+      if (r) { showMobToast('Solicitud anulada', 'success'); vacCargar(); }
     }
 
     async function rrhhAbrirDoc(id, btn) {
@@ -3074,11 +3209,11 @@
     function prevEstado(e) { prevF.estado = e; renderPreventivoView(); }
     function renderPreventivoView() {
       const sel = document.getElementById('prev-mes');
-      // Act. 27: solo el mes actual y el siguiente
+      // Act. 28: mes anterior, actual y siguiente
       const hoyK = mesActualKey(), a0 = Number(hoyK.slice(0, 4)), m0 = Number(hoyK.slice(5, 7)) - 1;
       const actual = sel.value || hoyK;
       const grupos = {};
-      for (let d = 0; d <= 1; d++) { const t = a0 * 12 + m0 + d, a = Math.floor(t / 12), mm = t % 12; (grupos[a] = grupos[a] || []).push(`<option value="${a}-${pad2(mm + 1)}">${MESES_ES[mm]} ${a}</option>`); }
+      for (let d = -1; d <= 1; d++) { const t = a0 * 12 + m0 + d, a = Math.floor(t / 12), mm = t % 12; (grupos[a] = grupos[a] || []).push(`<option value="${a}-${pad2(mm + 1)}">${MESES_ES[mm]} ${a}</option>`); }
       sel.innerHTML = Object.keys(grupos).sort().map(a => `<optgroup label="${a}">${grupos[a].join('')}</optgroup>`).join('');
       sel.value = [...sel.options].some(o => o.value === actual) ? actual : hoyK;
       const todos = preventivosDelMes(sel.value);
