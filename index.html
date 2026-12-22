@@ -398,6 +398,12 @@
               </div>
             </div>
 
+            <!-- Temperaturas (solo Chiller, Torres de enfriamiento y Caldera) -->
+            <div id="temp-box" class="hidden pt-3 border-t border-c3-border space-y-2.5">
+              <span class="text-sm font-semibold"><i class="fa-solid fa-temperature-half text-c3-text2 mr-1.5"></i>Temperaturas del equipo</span>
+              <div id="temp-campos" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+            </div>
+
             <!-- Fotografías generales -->
             <div class="pt-3 border-t border-c3-border space-y-2.5">
               <div class="flex items-center justify-between">
@@ -1778,6 +1784,7 @@
       renderUltimoMant();
       document.getElementById('select-condition').value = editChk ? (editChk.condicion || '') : '';
       document.getElementById('select-operativity').value = editChk ? (editChk.operatividad || '') : '';
+      setTemps(editChk ? editChk.temperaturas : null);
       document.getElementById('input-obs-generales').value = editChk ? (editChk.obs || '') : '';
       // Borrador: vuelve al paso donde quedó. Corrección de un informe devuelto: directo al Área 2.
       let paso = bor ? (bor.paso || 0) : (editChk ? pasosDelFlujo().indexOf('area2') : 0);
@@ -1819,7 +1826,7 @@
       document.getElementById('btn-submit-checklist').classList.toggle('hidden', !ultimo);
       document.getElementById('btn-volver-txt').innerText = pasoActual === 0 ? 'Salir' : 'Atrás';
       if (actual !== 'equipo') stopCameraQRScanner();
-      if (actual === 'area3') actualizarAvisoFirma();
+      if (actual === 'area3') { actualizarAvisoFirma(); renderTempCampos(); }
       programarBorrador();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -1941,7 +1948,7 @@
         checklistName: v('select-template'),
         tipoMantenimiento: v('select-tipo-mant'),
         expressData: mode === 'express' ? { razonSocial: v('exp-razon').trim(), direccion: v('exp-direccion').trim(), ubicacion: v('exp-ubicacion').trim(), tipoEquipo: v('exp-tipo').trim(), cantidadEquipos: parseInt(v('exp-cantidad'), 10) || 1 } : null,
-        workItems, condicion: v('select-condition'), operatividad: v('select-operativity'), obs: v('input-obs-generales'),
+        workItems, condicion: v('select-condition'), operatividad: v('select-operativity'), temperaturas: tempsCrudos(), obs: v('input-obs-generales'),
         photos: appState.draftPhotos.map(({ qkey, ...p }) => ({ ...p })),
         signatures: appState.draftSignatures.map(s => ({ ...s })),
         rechazoMotivo: rej ? (document.getElementById('form-rejection-reason').innerText || '') : ''
@@ -1950,7 +1957,7 @@
     function borradorTieneContenido(d) {
       if (d.editingId) return true; // corrección de un informe devuelto
       const e = d.expressData || {};
-      return !!(d.equipCode || d.checklistName || d.tipoMantenimiento || e.razonSocial || e.direccion || e.ubicacion || e.tipoEquipo || d.obs.trim() || d.condicion || d.operatividad ||
+      return !!(d.equipCode || d.checklistName || d.tipoMantenimiento || e.razonSocial || e.direccion || e.ubicacion || e.tipoEquipo || d.obs.trim() || d.condicion || d.operatividad || d.temperaturas ||
         d.photos.length || d.signatures.length || d.workItems.some(w => String(w.answer).trim()));
     }
     function programarBorrador() {
@@ -2043,7 +2050,7 @@
       closeModal('modal-borradores');
       const comoInforme = {
         id: d.editingId || '', isExpress: d.mode === 'express', equipCode: d.equipCode, checklistName: d.checklistName,
-        expressData: d.expressData, tipoMantenimiento: d.tipoMantenimiento, workItems: d.workItems, condicion: d.condicion, operatividad: d.operatividad, obs: d.obs,
+        expressData: d.expressData, tipoMantenimiento: d.tipoMantenimiento, workItems: d.workItems, condicion: d.condicion, operatividad: d.operatividad, temperaturas: d.temperaturas, obs: d.obs,
         photos: d.photos, signatures: d.signatures, visado: d.rechazoMotivo ? 'Rechazado' : '', rechazoMotivo: d.rechazoMotivo
       };
       startChecklistFlow(d.mode, comoInforme, { borrador: d });
@@ -2573,7 +2580,114 @@
         document.getElementById('firma-cliente-aviso').scrollIntoView({ behavior: 'smooth', block: 'center' });
         return false;
       }
+      return validarTemps();
+    }
+
+    // ---------- Temperaturas del Área 3 (Chiller, Torres de enfriamiento y Caldera) ----------
+    // [clave, etiqueta, mínimo usual, máximo usual]. Fuera del rango usual solo se avisa; fuera de -20..150 se bloquea.
+    const TEMP_GRUPOS = {
+      chiller: { nombre: 'Chiller', campos: [['retorno', 'T° de retorno', 0, 35], ['inyeccion', 'T° de inyección', 0, 30]] },
+      torre: { nombre: 'Torres de enfriamiento', campos: [['inyeccion', 'T° de inyección a chiller', 5, 50]] },
+      caldera: { nombre: 'Caldera', campos: [['inyeccion', 'T° de inyección', 20, 110]] }
+    };
+    let tempValores = {};
+    function tempGrupo(tipo) {
+      const n = tipoNorm(tipo);
+      if (!n) return '';
+      if (n.includes('torre') && n.includes('enfri')) return 'torre';
+      if (n.startsWith('chiller')) return 'chiller';
+      if (n.startsWith('caldera')) return 'caldera';
+      return '';
+    }
+    function tipoEquipoActual() {
+      if (document.getElementById('chk-mode').value === 'express') return document.getElementById('exp-tipo').value;
+      const code = document.getElementById('select-equipment').value;
+      return (appState.equipos.find(e => e.code === code) || {}).tipo || '';
+    }
+    function esChecklistPreventivo() {
+      const tpl = appState.plantillas.find(p => p.name === document.getElementById('select-template').value);
+      return /prevent/i.test(tpl?.classification || '');
+    }
+    function parseTemp(v) {
+      const s = String(v ?? '').trim().replace(',', '.');
+      if (!s) return null;
+      const n = Number(s);
+      return isFinite(n) ? Math.round(n * 10) / 10 : NaN;
+    }
+    function fmtTemp(n) { return n === null || n === undefined || n === '' ? '—' : String(n).replace('.', ',') + ' °C'; }
+    function tempSincronizar() { document.querySelectorAll('#temp-campos input[data-temp]').forEach(i => { tempValores[i.dataset.temp] = i.value; }); }
+    function setTemps(obj) {
+      tempValores = {};
+      Object.entries(obj || {}).forEach(([k, v]) => { if (k !== 'grupo' && v !== null && v !== undefined) tempValores[k] = String(v).replace('.', ','); });
+      const cont = document.getElementById('temp-campos'); if (cont) cont.innerHTML = '';
+      renderTempCampos();
+    }
+    function renderTempCampos() {
+      const box = document.getElementById('temp-box'); if (!box) return;
+      tempSincronizar();
+      const g = TEMP_GRUPOS[tempGrupo(tipoEquipoActual())];
+      box.classList.toggle('hidden', !g);
+      const cont = document.getElementById('temp-campos');
+      if (!g) { cont.innerHTML = ''; return; }
+      const req = esChecklistPreventivo();
+      cont.innerHTML = g.campos.map(([k, etq]) => `
+        <div>
+          <label for="temp-${k}" class="block text-xs font-medium text-c3-text2 mb-1.5">${etq} (°C)${req ? ' *' : ''}</label>
+          <input id="temp-${k}" data-temp="${k}" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 7,5" value="${esc(tempValores[k] || '')}"
+            oninput="avisoTemp(this); programarBorrador()" class="w-full h-12 px-3 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text focus:outline-none focus:border-c3-action focus:ring-1 focus:ring-c3-action">
+          <p id="temp-aviso-${k}" class="hidden text-xs font-medium text-c3-warnfg mt-1"></p>
+        </div>`).join('');
+      cont.querySelectorAll('input[data-temp]').forEach(avisoTemp);
+    }
+    function avisoTemp(inp) {
+      const g = TEMP_GRUPOS[tempGrupo(tipoEquipoActual())];
+      const c = g && g.campos.find(x => x[0] === inp.dataset.temp);
+      const p = document.getElementById('temp-aviso-' + inp.dataset.temp); if (!c || !p) return;
+      const n = parseTemp(inp.value);
+      let msg = '';
+      if (n !== null && isNaN(n)) msg = 'Escribe solo el número, por ejemplo 7,5';
+      else if (n !== null && (n < -20 || n > 150)) msg = 'Valor fuera de rango: revisa el número.';
+      else if (n !== null && (n < c[2] || n > c[3])) msg = `Valor poco usual para ${g.nombre} (normal entre ${c[2]} y ${c[3]} °C). Revisa que esté bien.`;
+      p.innerText = msg; p.classList.toggle('hidden', !msg);
+    }
+    function validarTemps() {
+      tempSincronizar();
+      const g = TEMP_GRUPOS[tempGrupo(tipoEquipoActual())];
+      if (!g) return true;
+      if (!document.querySelector('#temp-campos input[data-temp]')) renderTempCampos();
+      const req = esChecklistPreventivo();
+      for (const [k, etq] of g.campos) {
+        const n = parseTemp(tempValores[k]);
+        const foco = () => { const i = document.getElementById('temp-' + k); if (i) { i.scrollIntoView({ behavior: 'smooth', block: 'center' }); i.focus(); } };
+        if (n === null) {
+          if (req) { showMobToast(`Falta la ${etq}: es obligatoria en el preventivo de ${g.nombre}`, 'warning'); foco(); return false; }
+          continue;
+        }
+        if (isNaN(n) || n < -20 || n > 150) { showMobToast(`Revisa la ${etq}: escribe un número válido en °C`, 'warning'); foco(); return false; }
+      }
       return true;
+    }
+    // Lo que se guarda en el informe: { grupo, inyeccion, retorno } solo con los valores escritos.
+    function tempsParaGuardar() {
+      tempSincronizar();
+      const g = TEMP_GRUPOS[tempGrupo(tipoEquipoActual())];
+      if (!g) return null;
+      const out = { grupo: g.nombre };
+      g.campos.forEach(([k]) => { const n = parseTemp(tempValores[k]); if (n !== null && !isNaN(n)) out[k] = n; });
+      return Object.keys(out).length > 1 ? out : null;
+    }
+    function tempsCrudos() {
+      tempSincronizar();
+      const out = {};
+      Object.entries(tempValores).forEach(([k, v]) => { if (String(v || '').trim()) out[k] = String(v).trim(); });
+      return Object.keys(out).length ? out : null;
+    }
+    // Filas para informe y PDF: [[etiqueta, valor]]
+    function tempFilas(c) {
+      const t = c && c.temperaturas; if (!t) return [];
+      const g = Object.values(TEMP_GRUPOS).find(x => x.nombre === t.grupo) || TEMP_GRUPOS[tempGrupo(t.grupo)];
+      if (!g) return [];
+      return g.campos.filter(([k]) => t[k] !== undefined && t[k] !== null).map(([k, etq]) => [etq, fmtTemp(t[k])]);
     }
 
     async function guardarChecklistFinal({ btn, mode, editingId, checklistName, condicion, operatividad, obs, isExpress, expressData, workItems, tplObj, equipCode, chkId }) {
@@ -2592,6 +2706,7 @@
         technician: appState.currentUser?.nombre || 'Técnico Climatres',
         condicion,
         operatividad,
+        temperaturas: tempsParaGuardar(),
         obs,
         workItems,
         photos: appState.draftPhotos.map(({ qkey, ...p }) => ({ ...p })),
@@ -3100,7 +3215,7 @@
         doc.setFont('helvetica', 'normal'); const obs = doc.splitTextToSize(c.obs || '—', 182); doc.text(obs, 14, y + 4.5);
         y = sec(y + 8 + obs.length * 4, 'Área 3 · Estado y evidencia');
         doc.autoTable({ startY: y, theme: 'grid', styles: { fontSize: 8.5, cellPadding: 1.8 }, columnStyles: { 0: { fontStyle: 'bold', fillColor: [244, 247, 250], cellWidth: 38 } },
-          body: [['Condición', c.condicion || '-'], ['Operatividad', c.operatividad || '-'], ['Evidencia', `${(c.photos || []).length} foto(s) · ${(c.signatures || []).length} firma(s)`]].concat(c.rechazoMotivo ? [['Motivo de devolución', c.rechazoMotivo]] : []) });
+          body: [['Condición', c.condicion || '-'], ['Operatividad', c.operatividad || '-']].concat(tempFilas(c)).concat([['Evidencia', `${(c.photos || []).length} foto(s) · ${(c.signatures || []).length} firma(s)`]]).concat(c.rechazoMotivo ? [['Motivo de devolución', c.rechazoMotivo]] : []) });
         // Fotos y firmas disponibles en el teléfono (las ya subidas están en el PDF oficial de la plataforma)
         const pendiente = appState.outboxQueue.find(o => o.type === 'upsertChecklist' && o.record.id === c.id);
         const fotos = normalizePhotos((pendiente || {}).record?.photos || c.photos).map(p => p.dataUrl ? p : (String(p.url || '').startsWith('data:') ? { ...p, dataUrl: p.url } : p)).filter(p => p.dataUrl);
@@ -3354,6 +3469,7 @@
           <p class="pt-2 border-t border-c3-border"><span class="text-c3-text2">Observaciones:</span> ${esc(c.obs)}</p>`) +
         section('Área 3 · Estado y evidencia', `
           <p><span class="text-c3-text2">Estado:</span> ${esc(c.condicion)} · <span class="text-c3-text2">Operatividad:</span> ${esc(c.operatividad)}</p>
+          ${tempFilas(c).map(([e, v]) => `<p><span class="text-c3-text2">${esc(e)}:</span> <b>${esc(v)}</b></p>`).join('')}
           <p><span class="text-c3-text2">Evidencia:</span> ${(c.photos || []).length} foto(s) · ${(c.signatures || []).length} firma(s)</p>`);
       openModal('modal-report-preview');
     }
