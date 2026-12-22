@@ -2583,13 +2583,16 @@
       return validarTemps();
     }
 
-    // ---------- Temperaturas del Área 3 (Chiller, Torres de enfriamiento y Caldera) ----------
+    // ---------- Temperaturas del Área 3 ----------
+    // Chiller (retorno + inyección), Torres (inyección a chiller), Caldera (inyección) y equipos de aire (Frío/Calor + inyección).
     // [clave, etiqueta, mínimo usual, máximo usual]. Fuera del rango usual solo se avisa; fuera de -20..150 se bloquea.
     const TEMP_GRUPOS = {
-      chiller: { nombre: 'Chiller', campos: [['retorno', 'T° de retorno', 0, 35], ['inyeccion', 'T° de inyección', 0, 30]] },
-      torre: { nombre: 'Torres de enfriamiento', campos: [['inyeccion', 'T° de inyección a chiller', 5, 50]] },
-      caldera: { nombre: 'Caldera', campos: [['inyeccion', 'T° de inyección', 20, 110]] }
+      chiller: { nombre: 'Chiller', modo: 'Frío', campos: [['retorno', 'T° de retorno', 0, 35], ['inyeccion', 'T° de inyección', 0, 30]] },
+      torre: { nombre: 'Torres de enfriamiento', modo: 'Frío', campos: [['inyeccion', 'T° de inyección a chiller', 5, 50]] },
+      caldera: { nombre: 'Caldera', modo: 'Calor', campos: [['inyeccion', 'T° de inyección', 20, 110]] },
+      aire: { nombre: 'Aire', modo: '', campos: [['inyeccion', 'T° de inyección', 5, 25]] }
     };
+    const TEMP_RANGO_AIRE = { 'Frío': [5, 25], 'Calor': [20, 60] };
     let tempValores = {};
     function tempGrupo(tipo) {
       const n = tipoNorm(tipo);
@@ -2597,6 +2600,9 @@
       if (n.includes('torre') && n.includes('enfri')) return 'torre';
       if (n.startsWith('chiller')) return 'chiller';
       if (n.startsWith('caldera')) return 'caldera';
+      if (n.includes('precision') || n.startsWith('split') || n.startsWith('fancoil') || (n.startsWith('vrf') && !n.includes('caja')) ||
+          n.startsWith('uma') || n.includes('presurizador') || n.startsWith('compacta') || n.includes('cvv') ||
+          n.includes('refrigeracion') || n.includes('portatil')) return 'aire';
       return '';
     }
     function tipoEquipoActual() {
@@ -2618,10 +2624,15 @@
     function tempSincronizar() { document.querySelectorAll('#temp-campos input[data-temp]').forEach(i => { tempValores[i.dataset.temp] = i.value; }); }
     function setTemps(obj) {
       tempValores = {};
-      Object.entries(obj || {}).forEach(([k, v]) => { if (k !== 'grupo' && v !== null && v !== undefined) tempValores[k] = String(v).replace('.', ','); });
+      Object.entries(obj || {}).forEach(([k, v]) => {
+        if (k === 'modo') { if (v) tempValores.modo = v; return; }
+        if (k !== 'grupo' && k !== 'tipo' && v !== null && v !== undefined) tempValores[k] = String(v).replace('.', ',');
+      });
       const cont = document.getElementById('temp-campos'); if (cont) cont.innerHTML = '';
       renderTempCampos();
     }
+    function setTempModo(m) { tempSincronizar(); tempValores.modo = m; renderTempCampos(); programarBorrador(); }
+    function rangoTemp(g, c) { return g === TEMP_GRUPOS.aire ? (TEMP_RANGO_AIRE[tempValores.modo] || [c[2], c[3]]) : [c[2], c[3]]; }
     function renderTempCampos() {
       const box = document.getElementById('temp-box'); if (!box) return;
       tempSincronizar();
@@ -2630,10 +2641,17 @@
       const cont = document.getElementById('temp-campos');
       if (!g) { cont.innerHTML = ''; return; }
       const req = esChecklistPreventivo();
-      cont.innerHTML = g.campos.map(([k, etq]) => `
+      const selModo = g === TEMP_GRUPOS.aire ? `
+        <div style="grid-column:1 / -1">
+          <span class="block text-xs font-medium text-c3-text2 mb-1.5">Modo de operación${req ? ' *' : ''}</span>
+          <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Modo de operación">
+            ${['Frío', 'Calor'].map(m => { const on = tempValores.modo === m; return `<button type="button" role="radio" aria-checked="${on}" onclick="setTempModo('${m}')" class="h-12 rounded-xl text-sm font-bold flex items-center justify-center gap-2 ${on ? 'bg-c3-action text-white' : 'bg-c3-surface border border-c3-border text-c3-text'}"><i class="fa-solid ${m === 'Frío' ? 'fa-snowflake' : 'fa-fire'}"></i>${m}</button>`; }).join('')}
+          </div>
+        </div>` : '';
+      cont.innerHTML = selModo + g.campos.map(([k, etq]) => `
         <div>
           <label for="temp-${k}" class="block text-xs font-medium text-c3-text2 mb-1.5">${etq} (°C)${req ? ' *' : ''}</label>
-          <input id="temp-${k}" data-temp="${k}" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 7,5" value="${esc(tempValores[k] || '')}"
+          <input id="temp-${k}" data-temp="${k}" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 12,5" value="${esc(tempValores[k] || '')}"
             oninput="avisoTemp(this); programarBorrador()" class="w-full h-12 px-3 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text focus:outline-none focus:border-c3-action focus:ring-1 focus:ring-c3-action">
           <p id="temp-aviso-${k}" class="hidden text-xs font-medium text-c3-warnfg mt-1"></p>
         </div>`).join('');
@@ -2643,11 +2661,12 @@
       const g = TEMP_GRUPOS[tempGrupo(tipoEquipoActual())];
       const c = g && g.campos.find(x => x[0] === inp.dataset.temp);
       const p = document.getElementById('temp-aviso-' + inp.dataset.temp); if (!c || !p) return;
-      const n = parseTemp(inp.value);
+      const n = parseTemp(inp.value), [mn, mx] = rangoTemp(g, c);
       let msg = '';
-      if (n !== null && isNaN(n)) msg = 'Escribe solo el número, por ejemplo 7,5';
+      if (n !== null && isNaN(n)) msg = 'Escribe solo el número, por ejemplo 12,5';
       else if (n !== null && (n < -20 || n > 150)) msg = 'Valor fuera de rango: revisa el número.';
-      else if (n !== null && (n < c[2] || n > c[3])) msg = `Valor poco usual para ${g.nombre} (normal entre ${c[2]} y ${c[3]} °C). Revisa que esté bien.`;
+      else if (n === 0) msg = 'Registraste 0 °C: explica el motivo en las observaciones del informe.';
+      else if (n !== null && (n < mn || n > mx)) msg = `Valor poco usual (normal entre ${mn} y ${mx} °C). Revisa que esté bien.`;
       p.innerText = msg; p.classList.toggle('hidden', !msg);
     }
     function validarTemps() {
@@ -2656,25 +2675,30 @@
       if (!g) return true;
       if (!document.querySelector('#temp-campos input[data-temp]')) renderTempCampos();
       const req = esChecklistPreventivo();
+      const foco = id => { const i = document.getElementById(id); if (i) { i.scrollIntoView({ behavior: 'smooth', block: 'center' }); i.focus(); } };
+      const algunValor = g.campos.some(([k]) => parseTemp(tempValores[k]) !== null);
+      if (g === TEMP_GRUPOS.aire && !tempValores.modo && (req || algunValor)) {
+        showMobToast('Indica si el equipo está en modo Frío o Calor', 'warning'); foco('temp-box'); return false;
+      }
       for (const [k, etq] of g.campos) {
         const n = parseTemp(tempValores[k]);
-        const foco = () => { const i = document.getElementById('temp-' + k); if (i) { i.scrollIntoView({ behavior: 'smooth', block: 'center' }); i.focus(); } };
         if (n === null) {
-          if (req) { showMobToast(`Falta la ${etq}: es obligatoria en el preventivo de ${g.nombre}`, 'warning'); foco(); return false; }
+          if (req) { showMobToast(`Falta la ${etq}: es obligatoria en un preventivo`, 'warning'); foco('temp-' + k); return false; }
           continue;
         }
-        if (isNaN(n) || n < -20 || n > 150) { showMobToast(`Revisa la ${etq}: escribe un número válido en °C`, 'warning'); foco(); return false; }
+        if (isNaN(n) || n < -20 || n > 150) { showMobToast(`Revisa la ${etq}: escribe un número válido en °C`, 'warning'); foco('temp-' + k); return false; }
       }
       return true;
     }
-    // Lo que se guarda en el informe: { grupo, inyeccion, retorno } solo con los valores escritos.
+    // Lo que se guarda en el informe: { grupo, tipo, modo, inyeccion, retorno } solo con los valores escritos.
     function tempsParaGuardar() {
       tempSincronizar();
-      const g = TEMP_GRUPOS[tempGrupo(tipoEquipoActual())];
+      const tipo = tipoEquipoActual(), g = TEMP_GRUPOS[tempGrupo(tipo)];
       if (!g) return null;
-      const out = { grupo: g.nombre };
-      g.campos.forEach(([k]) => { const n = parseTemp(tempValores[k]); if (n !== null && !isNaN(n)) out[k] = n; });
-      return Object.keys(out).length > 1 ? out : null;
+      const out = { grupo: g.nombre, tipo: String(tipo || '').trim(), modo: g.modo || tempValores.modo || '' };
+      let hay = false;
+      g.campos.forEach(([k]) => { const n = parseTemp(tempValores[k]); if (n !== null && !isNaN(n)) { out[k] = n; hay = true; } });
+      return hay ? out : null;
     }
     function tempsCrudos() {
       tempSincronizar();
@@ -2687,7 +2711,8 @@
       const t = c && c.temperaturas; if (!t) return [];
       const g = Object.values(TEMP_GRUPOS).find(x => x.nombre === t.grupo) || TEMP_GRUPOS[tempGrupo(t.grupo)];
       if (!g) return [];
-      return g.campos.filter(([k]) => t[k] !== undefined && t[k] !== null).map(([k, etq]) => [etq, fmtTemp(t[k])]);
+      const filas = g === TEMP_GRUPOS.aire && t.modo ? [['Modo de operación', t.modo]] : [];
+      return filas.concat(g.campos.filter(([k]) => t[k] !== undefined && t[k] !== null).map(([k, etq]) => [etq, fmtTemp(t[k])]));
     }
 
     async function guardarChecklistFinal({ btn, mode, editingId, checklistName, condicion, operatividad, obs, isExpress, expressData, workItems, tplObj, equipCode, chkId }) {
