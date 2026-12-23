@@ -572,7 +572,10 @@
               <button type="button" id="vac-btn" onclick="vacSolicitar()" disabled class="w-full h-12 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-paper-plane mr-1.5"></i>Solicitar vacaciones</button>
             </div>
             <div id="vac-mis" class="space-y-2"></div>
-            <div>
+            <button type="button" id="vac-cal-btn" onclick="vacToggleCal()" aria-expanded="false" class="w-full h-11 px-3 flex items-center justify-between rounded-xl border border-c3-border bg-c3-bg text-sm font-semibold">
+              <span><i class="fa-regular fa-calendar mr-1.5 text-c3-action"></i>Calendario de vacaciones</span><i id="vac-cal-ico" class="fa-solid fa-chevron-down text-c3-text2"></i>
+            </button>
+            <div id="vac-cal-box" class="hidden">
               <p class="text-xs text-c3-text2 mb-1.5"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#2563EB;vertical-align:-1px"></span> Tus días ·
                 <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#F87171;vertical-align:-1px"></span> Tomado ·
                 <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#FB923C;vertical-align:-1px"></span> Solo 1 día ·
@@ -1500,6 +1503,13 @@
       } catch (e) { document.getElementById('vac-saldo').innerText = 'No se pudo conectar con la plataforma C3.'; }
     }
     function vacPrevisualizar() { renderVacCal(); }
+    // El calendario parte contraído; se despliega al tocar "Calendario de vacaciones".
+    function vacToggleCal() {
+      const box = document.getElementById('vac-cal-box'), abrir = box.classList.contains('hidden');
+      box.classList.toggle('hidden', !abrir);
+      document.getElementById('vac-cal-btn').setAttribute('aria-expanded', String(abrir));
+      document.getElementById('vac-cal-ico').className = 'fa-solid ' + (abrir ? 'fa-chevron-up' : 'fa-chevron-down') + ' text-c3-text2';
+    }
     // Máx. 2 técnicos por día, y solo si uno tiene 5 días o más y el otro pide 1 día
     function vacPuedeDia(lista, n) {
       lista = lista || [];
