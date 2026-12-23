@@ -1750,6 +1750,8 @@
       borradorCreado = bor ? bor.creado : null;
       document.getElementById('chk-mode').value = mode;
       document.getElementById('chk-editing-id').value = editChk ? editChk.id : '';
+      // Act. 34: orden de trabajo a la que pertenece este informe (si viene desde "Órdenes").
+      appState.ordenActiva = opts.orden || (bor && bor.orden) || (editChk && editChk.ordenId != null && editChk.ordenId !== '' ? { id: editChk.ordenId, pptoId: editChk.pptoId || '' } : null);
 
       // Si el informe aún está en la bandeja, sus fotos completas están ahí.
       const pending = (editChk && !bor) ? appState.outboxQueue.find(o => o.type === 'upsertChecklist' && o.record.id === editChk.id) : null;
@@ -1966,7 +1968,7 @@
       }));
       const rej = !document.getElementById('form-rejection-banner').classList.contains('hidden');
       return {
-        owner: duenoBorrador(), mode, editingId: v('chk-editing-id'), paso: pasoActual, totalPasos: pasosDelFlujo().length,
+        owner: duenoBorrador(), mode, editingId: v('chk-editing-id'), paso: pasoActual, totalPasos: pasosDelFlujo().length, orden: appState.ordenActiva || null,
         equipCode: mode === 'qr' ? v('select-equipment') : '',
         checklistName: v('select-template'),
         tipoMantenimiento: v('select-tipo-mant'),
@@ -2762,6 +2764,8 @@
         visado: 'Pendiente',
         rechazoMotivo: ''
       };
+      const ordenDelInforme = appState.ordenActiva;
+      if (ordenDelInforme) { payloadObj.ordenId = ordenDelInforme.id; payloadObj.pptoId = ordenDelInforme.pptoId || ''; }
 
       btn.disabled = true;
       try {
@@ -2774,6 +2778,13 @@
 
         await saveCatalogAndOutboxToIndexedDB();
         await descartarBorradorActual(); // el informe ya quedó guardado: se borra su borrador
+        if (ordenDelInforme) {
+          // La orden se cierra sola al enviar su informe (el servidor la liga al informe).
+          const o = appState.ganttCorrectivos.find(x => String(x.id) === String(ordenDelInforme.id));
+          if (o) { o.estado = 'Cerrado'; await saveCatalogAndOutboxToIndexedDB(); }
+          appState.ordenActiva = null;
+          try { renderOrdenesView(); } catch (e) {}
+        }
         refreshHomeBadgesAndCounts();
         switchMobileTab('inicio');
 
@@ -3542,13 +3553,49 @@
             ${ord.codigoLevantamiento ? `<span class="inline-block font-mono text-xs text-c3-text2">Cód. lev.: ${esc(ord.codigoLevantamiento)}</span>` : ''}
             <p class="text-sm text-c3-text2 leading-snug">${esc(ord.descripcion)}</p>
             <p class="text-xs text-c3-text2"><i class="fa-solid fa-users mr-1"></i>Personal asignado: <span class="font-semibold text-c3-text">${esc((Array.isArray(ord.tecnicos) && ord.tecnicos.length ? ord.tecnicos : [ord.tecnico || '—']).join(', '))}</span></p>
-            <div class="pt-1">
+            ${ord.pptoFolio ? `<span class="inline-block font-mono text-xs text-c3-text2">Presupuesto N° ${esc(ord.pptoFolio)}</span>` : ''}
+            <div class="pt-1" style="display:flex; flex-direction:column; gap:8px">
+              ${isClosed ? '' : `<button type="button" onclick="iniciarInformeDesdeOrden(${Number(ord.id)})" class="w-full h-11 bg-c3-action text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-clipboard-check mr-1.5"></i>Hacer informe de esta orden</button>`}
               ${isClosed
                 ? `<div class="flex items-center gap-2 text-sm text-c3-text2">${pill('Cerrado', 'ok', 'fa-circle-check')}Trabajo cerrado en terreno${ord.cerradoPor ? ' por ' + esc(ord.cerradoPor) : ''}</div>`
                 : `<button type="button" onclick="closeOrderInMobile(${Number(ord.id)})" class="w-full h-11 border-[1.5px] border-c3-action text-c3-action bg-c3-surface font-bold text-sm rounded-xl"><i class="fa-solid fa-check-double mr-1.5"></i>Cerrar trabajo</button>`}
             </div>
           </div>`;
       }).join('');
+    }
+
+    // Act. 34: desde la orden se entra directo al informe (Cliente Express o el equipo de la orden).
+    function iniciarInformeDesdeOrden(orderId) {
+      const ord = appState.ganttCorrectivos.find(o => o.id === orderId);
+      if (!ord) return;
+      const orden = { id: ord.id, pptoId: ord.pptoId || '' };
+      const eq = ord.equipCode ? appState.equipos.find(e => e.code === ord.equipCode) : null;
+      if (ord.clienteExpress || (!eq && !ord.equipCode && !appState.clientes.some(c => c.razonSocial === ord.cliente))) {
+        startChecklistFlow('express', null, { orden });
+        document.getElementById('exp-razon').value = ord.cliente || '';
+        document.getElementById('exp-direccion').value = ord.direccion || '';
+        if (ord.express) {
+          if (ord.express.ubicacion) document.getElementById('exp-ubicacion').value = ord.express.ubicacion;
+          if (ord.express.tipoEquipo) { document.getElementById('exp-tipo').value = ord.express.tipoEquipo; expTipoPreparar(); }
+          if (ord.express.cantidadEquipos) document.getElementById('exp-cantidad').value = ord.express.cantidadEquipos;
+        }
+        const tpl = plantillaParaOrden(ord);
+        if (tpl) { const sel = document.getElementById('select-template'); if ([...sel.options].some(o => o.value === tpl)) { sel.value = tpl; sel.dispatchEvent(new Event('change')); } }
+      } else {
+        startChecklistFlow('qr', null, { orden });
+        if (eq) {
+          document.getElementById('input-qr-code').value = eq.code;
+          onEquipmentSelected(eq.code, plantillaParaOrden(ord, eq));
+        } else if (ord.equipCode) showMobToast('El equipo ' + ord.equipCode + ' no está en tu catálogo; escanea su QR', 'warning');
+        else showMobToast('Escanea el QR del equipo donde harás el trabajo', 'info');
+      }
+    }
+    // Plantilla sugerida según el tipo de orden (si existe una activa de esa clasificación).
+    function plantillaParaOrden(ord, eq) {
+      const clase = ord.tipo === 'Preventivo Express' ? 'Preventivo' : (ord.tipo === 'Levantamiento' ? 'Levantamiento' : ord.tipo === 'Emergencia' ? 'Emergencia' : 'Correctivo');
+      const activas = appState.plantillas.filter(p => p.status === 'Activo' && p.classification === clase);
+      const deEquipo = eq ? activas.filter(p => (eq.checklistsAsignados || []).indexOf(p.name) !== -1) : activas;
+      return (deEquipo[0] || (eq ? null : activas[0]) || {}).name || null;
     }
 
     async function closeOrderInMobile(orderId) {
