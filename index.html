@@ -65,7 +65,7 @@
 
           <div>
             <label for="login-pass" class="block text-xs font-medium text-c3-text2 mb-1.5">Contraseña</label>
-            <input type="password" id="login-pass" required autocomplete="current-password" placeholder="••••••••" class="w-full h-12 px-3.5 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text placeholder:text-c3-text2/60 focus:outline-none focus:border-c3-action focus:ring-1 focus:ring-c3-action">
+            <div style="position:relative"><input type="password" id="login-pass" required autocomplete="current-password" placeholder="••••••••" style="padding-right:48px" class="w-full h-12 px-3.5 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text placeholder:text-c3-text2/60 focus:outline-none focus:border-c3-action focus:ring-1 focus:ring-c3-action"><button type="button" onclick="verClave('login-pass', this)" aria-label="Mostrar contraseña" aria-pressed="false" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:44px; height:40px; display:flex; align-items:center; justify-content:center; background:transparent; border:0" class="text-c3-text2"><i class="fa-solid fa-eye"></i></button></div>
           </div>
 
           <p id="login-error" class="hidden px-3.5 py-3 rounded-xl border border-c3-border bg-c3-bg text-sm text-c3-text"></p>
@@ -540,7 +540,7 @@
             <p class="text-[13px] leading-snug text-c3-text2">Por seguridad, vuelve a escribir tu <b class="text-c3-text">contraseña</b>. El acceso dura <b class="text-c3-text">15 minutos</b>.</p>
           </div>
           <form onsubmit="event.preventDefault(); rrhhIngresar()" class="space-y-3">
-            <input type="password" id="rrhh-pass" autocomplete="current-password" placeholder="Tu contraseña" class="w-full h-12 px-3.5 bg-c3-bg border border-c3-border rounded-xl text-[15px]">
+            <div style="position:relative"><input type="password" id="rrhh-pass" autocomplete="current-password" placeholder="Tu contraseña" style="padding-right:48px" class="w-full h-12 px-3.5 bg-c3-bg border border-c3-border rounded-xl text-[15px]"><button type="button" onclick="verClave('rrhh-pass', this)" aria-label="Mostrar contraseña" aria-pressed="false" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:44px; height:40px; display:flex; align-items:center; justify-content:center; background:transparent; border:0" class="text-c3-text2"><i class="fa-solid fa-eye"></i></button></div>
             <p id="rrhh-error" class="hidden text-[13px] font-semibold text-c3-err"></p>
             <button type="submit" id="rrhh-btn-entrar" class="w-full h-12 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-unlock-keyhole mr-1.5"></i>Ingresar a RRHH</button>
           </form>
@@ -1275,7 +1275,7 @@
 
     async function finishLogin(user) {
       document.getElementById('login-error').classList.add('hidden');
-      document.getElementById('login-pass').value = '';
+      document.getElementById('login-pass').value = ''; ocultarClaves();
       appState.currentUser = user;
       await C3OfflineDB.set('c3_current_user', user);
       enterAuthenticatedShell();
@@ -1313,6 +1313,7 @@
     const rrhh = { token: '', exp: 0, docs: [], ficha: null, reloj: null };
     function rrhhAbierto() { return !!rrhh.token && rrhh.exp > Date.now(); }
     function rrhhBloquear(avisarServidor) {
+      try { ocultarClaves(); } catch (e) {}
       if (avisarServidor && rrhh.token && navigator.onLine) postToServer({ action: 'rrhhCerrar', rrhhToken: rrhh.token }).catch(() => {});
       rrhh.token = ''; rrhh.exp = 0; rrhh.docs = []; rrhh.ficha = null; rrhh.firmas = null; rrhh.vac = null;
       closeModal('modal-firmar-doc');
@@ -1489,6 +1490,18 @@
       while (out.length < dias && g++ < 800) { const t = vacTxt(f); if (vacHabil(t)) out.push(t); f.setDate(f.getDate() + 1); }
       while (!vacHabil(vacTxt(f)) && g++ < 900) f.setDate(f.getDate() + 1);
       return { dias: out, hasta: out[out.length - 1], retorno: vacTxt(f) };
+    }
+    function ocultarClaves() {
+      document.querySelectorAll('#login-pass, #rrhh-pass').forEach(i => { i.type = 'password'; const b = i.parentElement.querySelector('button[aria-pressed]'); if (b) { b.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-label', 'Mostrar contraseña'); b.innerHTML = '<i class="fa-solid fa-eye"></i>'; } });
+    }
+    // Ojo para mostrar u ocultar la contraseña mientras se escribe.
+    function verClave(id, btn) {
+      const i = document.getElementById(id); if (!i) return;
+      const ver = i.type === 'password';
+      i.type = ver ? 'text' : 'password';
+      btn.setAttribute('aria-pressed', String(ver));
+      btn.setAttribute('aria-label', ver ? 'Ocultar contraseña' : 'Mostrar contraseña');
+      btn.innerHTML = `<i class="fa-solid ${ver ? 'fa-eye-slash' : 'fa-eye'}"></i>`;
     }
     async function vacCargar() {
       try {
