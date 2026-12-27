@@ -291,6 +291,7 @@
               <div><span class="text-xs text-c3-text2 block">Activo</span><strong id="a1-activo" class="font-semibold">-</strong></div>
               <div><span class="text-xs text-c3-text2 block">Ubicación / zona</span><strong id="a1-ubicacion" class="font-semibold">-</strong></div>
               <div><span class="text-xs text-c3-text2 block">Equipo · código interno</span><strong id="a1-equipo" class="font-semibold">-</strong></div>
+              <div id="a1-placa-box" class="col-span-2 hidden" style="grid-column: span 2 / span 2"></div>
               <div><span class="text-xs text-c3-text2 block">Técnico</span><strong id="a1-tecnico" class="font-semibold">-</strong></div>
             </div>
 
@@ -1751,6 +1752,7 @@
       document.getElementById('chk-mode').value = mode;
       document.getElementById('chk-editing-id').value = editChk ? editChk.id : '';
       // Act. 34: orden de trabajo a la que pertenece este informe (si viene desde "Órdenes").
+      document.getElementById('a1-placa-box')?.classList.add('hidden');
       appState.ordenActiva = opts.orden || (bor && bor.orden) || (editChk && editChk.ordenId != null && editChk.ordenId !== '' ? { id: editChk.ordenId, pptoId: editChk.pptoId || '' } : null);
 
       // Si el informe aún está en la bandeja, sus fotos completas están ahí.
@@ -2170,6 +2172,7 @@
       document.getElementById('a1-ubicacion').innerText = `${eq.ubicacion} / ${eq.zona}`;
       document.getElementById('a1-equipo').innerText = [eq.tipo, codigoInterno(eq)].filter(Boolean).join(' · ') || '-';
       document.getElementById('a1-tecnico').innerText = appState.currentUser?.nombre || 'Técnico';
+      renderPlacaA1(eq);
 
       const assigned = eq.checklistsAsignados || [];
       const tplSel = document.getElementById('select-template');
@@ -2881,6 +2884,11 @@
       const pendingIds = new Set(pendingChk.map(r => r.id));
       appState.checklistHistory = [...pendingChk, ...appState.checklistHistory.filter(c => !pendingIds.has(c.id))];
 
+      // Act. 38: placa del equipo aún no subida → se muestra la local
+      appState.outboxQueue.filter(o => o.type === 'placaEquipo').forEach(o => {
+        const eq = appState.equipos.find(e => e.code === o.record.equipCode);
+        if (eq) eq.placa = { pendiente: true, fotosLocal: o.record.fotos || [], sinPlaca: !!o.record.sinPlaca, motivo: o.record.motivo || '', actualizadoAt: o.record.at, actualizadoPor: o.record.por, historial: (eq.placa && eq.placa.historial) || [] };
+      });
       const closedIds = new Set(appState.outboxQueue.filter(o => o.type === 'closeOrder').map(o => o.record.id));
       appState.ganttCorrectivos.forEach(o => { if (closedIds.has(o.id)) o.estado = 'Cerrado'; });
     }
@@ -3046,7 +3054,7 @@
       isSyncing = false;
       setTimeout(() => progWrap.classList.add('hidden'), 800);
 
-      if (failed.size === 0) showMobToast('Informes enviados a Visado en la plataforma C3', 'success');
+      if (failed.size === 0) showMobToast(queue.every(q => q.type === 'placaEquipo') ? 'Placa del equipo enviada a la plataforma C3' : 'Informes enviados a Visado en la plataforma C3', 'success');
       else showMobToast(`${failed.size} registro(s) quedan pendientes; se reintentará`, 'warning');
       if (appState.token) await downloadCatalogFromServer(true); // trae visados, plantillas y órdenes al día
     }
@@ -3596,6 +3604,142 @@
       const activas = appState.plantillas.filter(p => p.status === 'Activo' && p.classification === clase);
       const deEquipo = eq ? activas.filter(p => (eq.checklistsAsignados || []).indexOf(p.name) !== -1) : activas;
       return (deEquipo[0] || (eq ? null : activas[0]) || {}).name || null;
+    }
+
+    // =========================================================================
+    // Act. 38: PLACA DEL EQUIPO (1 a 2 fotos). Se ve en el Área 1; no sale en el PDF ni la ve el cliente.
+    // =========================================================================
+    const fechaCorta = iso => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }); };
+    function renderPlacaA1(eq) {
+      const box = document.getElementById('a1-placa-box'); if (!box) return;
+      if (!eq || document.getElementById('chk-mode').value === 'express') { box.classList.add('hidden'); return; }
+      box.classList.remove('hidden');
+      const p = eq.placa, code = esc(eq.code);
+      const nf = p ? (p.pendiente ? (p.fotosLocal || []).length : (p.fotos || []).length) : 0;
+      if (p && nf) {
+        box.innerHTML = `<button type="button" onclick="abrirPlaca('${code}')" style="width:100%;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid #00B0F0;background:#E6F4FC;color:#002060;text-align:left;margin-top:2px">
+          <i class="fa-solid fa-id-card" style="font-size:20px"></i><span style="flex:1"><b style="display:block;font-size:14px">Placa del equipo</b><span style="font-size:12px">${nf} foto${nf > 1 ? 's' : ''} · ${esc(fechaCorta(p.actualizadoAt))} · ${esc(p.actualizadoPor || '')}${p.pendiente ? ' · pendiente de subir' : ''}</span></span><i class="fa-solid fa-chevron-right"></i></button>`;
+      } else if (p && p.sinPlaca) {
+        box.innerHTML = `<button type="button" onclick="abrirPlaca('${code}')" style="width:100%;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid #cbd5e1;background:#f1f5f9;color:#334155;text-align:left;margin-top:2px">
+          <i class="fa-solid fa-ban" style="font-size:18px"></i><span style="flex:1"><b style="display:block;font-size:14px">Equipo marcado sin placa</b><span style="font-size:12px">${esc(p.motivo || 'Sin placa')} · ${esc(fechaCorta(p.actualizadoAt))} · ${esc(p.actualizadoPor || '')}</span></span><i class="fa-solid fa-chevron-right"></i></button>`;
+      } else {
+        box.innerHTML = `<div style="padding:10px 12px;border-radius:12px;border:1px solid #f59e0b;background:#fffbeb;color:#92400e;margin-top:2px">
+          <b style="display:block;font-size:14px"><i class="fa-solid fa-triangle-exclamation"></i> Falta la placa del equipo</b>
+          <span style="font-size:12px">Agrega 1 o 2 fotos de la placa (datos técnicos del equipo).</span>
+          <div style="display:flex;gap:8px;margin-top:8px"><button type="button" onclick="editarPlaca('${code}')" style="flex:1;height:40px;border-radius:10px;background:#0070C0;color:#fff;font-weight:700;font-size:13px"><i class="fa-solid fa-camera"></i> Agregar fotos</button>
+          <button type="button" onclick="marcarSinPlaca('${code}')" style="flex:1;height:40px;border-radius:10px;border:1px solid #d97706;background:#fff;color:#92400e;font-weight:700;font-size:12px">Este equipo no tiene placa</button></div></div>`;
+      }
+    }
+    function placaModal(html) {
+      cerrarPlacaModal();
+      const d = document.createElement('div'); d.id = 'placa-modal';
+      d.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(0,32,96,.6);display:flex;align-items:flex-end;justify-content:center';
+      d.innerHTML = `<div style="background:#fff;width:100%;max-width:520px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px 16px 24px">${html}</div>`;
+      document.body.appendChild(d);
+      return d;
+    }
+    function cerrarPlacaModal() { document.getElementById('placa-modal')?.remove(); document.getElementById('placa-zoom')?.remove(); }
+    const cabeceraPlaca = (t, code) => `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><b style="font-size:16px;color:#002060">${esc(t)} · ${esc(code)}</b><button type="button" onclick="cerrarPlacaModal()" aria-label="Cerrar" style="width:36px;height:36px;border-radius:10px;background:#f1f5f9"><i class="fa-solid fa-xmark"></i></button></div>`;
+    async function fotosDePlaca(eq) {
+      const p = eq.placa; if (!p) return [];
+      if (p.pendiente) return p.fotosLocal || [];
+      if (!(p.fotos || []).length) return [];
+      const key = 'c3_placa_' + eq.code;
+      const cache = await C3OfflineDB.get(key, null);
+      if (cache && cache.actualizadoAt === p.actualizadoAt && (cache.fotos || []).length) return cache.fotos;
+      if (!navigator.onLine || !appState.token) return null;
+      const r = await postToServer({ action: 'verPlaca', equipCode: eq.code });
+      if (!r || !r.ok) return null;
+      await C3OfflineDB.set(key, { actualizadoAt: p.actualizadoAt, fotos: r.fotos || [] });
+      return r.fotos || [];
+    }
+    async function abrirPlaca(code) {
+      const eq = appState.equipos.find(e => e.code === code); if (!eq) return;
+      const p = eq.placa || {};
+      const m = placaModal(cabeceraPlaca('Placa', code) + '<div id="placa-fotos" style="padding:20px;text-align:center;color:#64748b">Cargando fotos…</div>');
+      const fotos = (p.fotos || p.fotosLocal) ? await fotosDePlaca(eq).catch(() => null) : [];
+      if (!document.getElementById('placa-modal')) return;
+      const nh = (p.historial || []).length;
+      const tieneFotos = (p.pendiente ? (p.fotosLocal || []) : (p.fotos || [])).length > 0;
+      m.querySelector('#placa-fotos').outerHTML = `
+        ${p.sinPlaca && !tieneFotos ? `<p style="padding:12px;border-radius:12px;background:#f1f5f9;color:#334155;font-size:14px"><i class="fa-solid fa-ban"></i> Marcado como <b>sin placa</b>: ${esc(p.motivo || '')}</p>` : ''}
+        ${fotos === null ? '<p style="padding:12px;border-radius:12px;background:#fffbeb;color:#92400e;font-size:13px">Necesitas conexión a internet para ver las fotos de la placa la primera vez.</p>' : ''}
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${(fotos || []).map((f, i) => `<button type="button" onclick="zoomPlaca(${i})" style="padding:0;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;background:#f8fafc"><img src="${f}" alt="Placa ${i + 1}" style="width:100%;aspect-ratio:4/3;object-fit:cover;display:block"></button>`).join('')}</div>
+        <p style="margin:10px 0 2px;font-size:13px;color:#334155">Actualizada <b>${esc(fechaCorta(p.actualizadoAt))}</b>${p.actualizadoAt ? ' ' + esc(new Date(p.actualizadoAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })) : ''} por <b>${esc(p.actualizadoPor || '')}</b>${p.pendiente ? ' · <span style="color:#b45309">pendiente de subir</span>' : ''}</p>
+        ${(fotos || []).length ? '<p style="margin:0;font-size:12px;color:#64748b">Toca una foto para ampliarla.</p>' : ''}
+        ${nh ? `<p style="margin:4px 0 0;font-size:12px;color:#64748b">Historial: ${nh} actualización${nh > 1 ? 'es' : ''} anterior${nh > 1 ? 'es' : ''} (guardadas en la plataforma).</p>` : ''}
+        <button type="button" onclick="editarPlaca('${esc(code)}')" style="width:100%;height:46px;margin-top:12px;border-radius:12px;border:1.5px solid #0070C0;color:#0070C0;font-weight:700;font-size:14px;background:#fff"><i class="fa-solid fa-camera"></i> ${tieneFotos ? 'Actualizar placa' : 'Agregar fotos de la placa'}</button>`;
+      window.__placaFotos = fotos || [];
+    }
+    function zoomPlaca(i) {
+      const src = (window.__placaFotos || [])[i]; if (!src) return;
+      const z = document.createElement('div'); z.id = 'placa-zoom';
+      z.style.cssText = 'position:fixed;inset:0;z-index:9500;background:#000;overflow:auto;-webkit-overflow-scrolling:touch';
+      z.innerHTML = `<button type="button" onclick="document.getElementById('placa-zoom').remove()" aria-label="Cerrar" style="position:fixed;top:12px;right:12px;z-index:2;width:42px;height:42px;border-radius:21px;background:rgba(255,255,255,.9)"><i class="fa-solid fa-xmark"></i></button>
+        <img src="${src}" alt="Placa" onclick="this.style.width = this.style.width === '250%' ? '100%' : '250%'" style="width:100%;display:block;margin:auto">`;
+      document.body.appendChild(z);
+    }
+    function confirmarPlaca(titulo, texto, ok) {
+      placaModal(`<b style="font-size:16px;color:#002060;display:block;margin-bottom:8px">${esc(titulo)}</b><p style="font-size:14px;color:#334155">${texto}</p>
+        <div style="display:flex;gap:8px;margin-top:14px"><button type="button" onclick="cerrarPlacaModal()" style="flex:1;height:44px;border-radius:12px;background:#f1f5f9;font-weight:700">Cancelar</button>
+        <button type="button" id="placa-conf-ok" style="flex:1;height:44px;border-radius:12px;background:#0070C0;color:#fff;font-weight:700">Sí, reemplazar</button></div>`);
+      document.getElementById('placa-conf-ok').onclick = ok;
+    }
+    let placaNuevas = [null, null];
+    function editarPlaca(code) {
+      const eq = appState.equipos.find(e => e.code === code); if (!eq) return;
+      const p = eq.placa;
+      const tiene = p && ((p.pendiente ? (p.fotosLocal || []) : (p.fotos || [])).length > 0);
+      const abrir = () => {
+        placaNuevas = [null, null];
+        placaModal(cabeceraPlaca(tiene ? 'Actualizar placa' : 'Fotos de la placa', code) + `
+          <p style="font-size:13px;color:#475569;margin:0 0 10px">Saca la foto de frente y con buena luz, que se lean los datos. Mínimo 1, máximo 2.</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[0, 1].map(i => `<label style="display:block;cursor:pointer">
+            <input type="file" accept="image/*" capture="environment" id="placa-in-${i}" onchange="placaFotoElegida(${i}, this)" style="display:none">
+            <div id="placa-slot-${i}" style="aspect-ratio:4/3;border-radius:12px;border:2px dashed ${i === 0 ? '#0070C0' : '#cbd5e1'};display:flex;flex-direction:column;align-items:center;justify-content:center;color:${i === 0 ? '#0070C0' : '#64748b'};font-size:13px;font-weight:700;overflow:hidden">
+            <i class="fa-solid fa-camera" style="font-size:22px"></i>Foto ${i + 1}${i === 0 ? ' *' : ' (opcional)'}</div></label>`).join('')}</div>
+          <p id="placa-err" style="display:none;color:#dc2626;font-weight:700;font-size:13px;margin-top:8px">Agrega al menos 1 foto de la placa</p>
+          <button type="button" onclick="guardarPlaca('${esc(code)}')" style="width:100%;height:48px;margin-top:12px;border-radius:12px;background:#0070C0;color:#fff;font-weight:700;font-size:15px"><i class="fa-solid fa-floppy-disk"></i> Guardar placa</button>`);
+      };
+      if (tiene) confirmarPlaca('Reemplazar placa', '¿Seguro que quieres reemplazar la placa del equipo <b>' + esc(code) + '</b>? Las fotos actuales quedarán en el historial.', abrir);
+      else abrir();
+    }
+    async function placaFotoElegida(i, input) {
+      const f = input.files && input.files[0]; if (!f) return;
+      try {
+        placaNuevas[i] = await compressImageFile(f, 1600, 0.85);
+        const slot = document.getElementById('placa-slot-' + i);
+        slot.style.border = '2px solid #0070C0'; slot.innerHTML = `<img src="${placaNuevas[i]}" alt="Foto ${i + 1}" style="width:100%;height:100%;object-fit:cover">`;
+        document.getElementById('placa-err').style.display = 'none';
+      } catch (e) { showMobToast('No se pudo leer la foto', 'error'); }
+      input.value = '';
+    }
+    async function encolarPlaca(code, datos) {
+      const rec = Object.assign({ uid: 'pl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), equipCode: code, at: new Date().toISOString(), por: appState.currentUser?.nombre || 'Técnico' }, datos);
+      appState.outboxQueue = appState.outboxQueue.filter(o => !(o.type === 'placaEquipo' && o.record.equipCode === code)).concat([{ type: 'placaEquipo', record: rec, createdAt: rec.at }]);
+      mergePendingIntoCatalog();
+      await saveCatalogAndOutboxToIndexedDB();
+      refreshHomeBadgesAndCounts();
+      cerrarPlacaModal();
+      const eq = appState.equipos.find(e => e.code === code);
+      if (eq && document.getElementById('select-equipment')?.value === code) renderPlacaA1(eq);
+      if (navigator.onLine) syncAllPendingWithServer(true);
+    }
+    async function guardarPlaca(code) {
+      const fotos = placaNuevas.filter(Boolean);
+      if (!fotos.length) { document.getElementById('placa-err').style.display = 'block'; return; }
+      await encolarPlaca(code, { fotos, sinPlaca: false });
+      showMobToast(navigator.onLine ? 'Placa guardada, subiendo a la plataforma…' : 'Placa guardada en el teléfono; se subirá al tener señal', 'success');
+    }
+    function marcarSinPlaca(code) {
+      placaModal(cabeceraPlaca('Equipo sin placa', code) + `<p style="font-size:13px;color:#475569;margin:0 0 8px">Marca esta opción si el equipo no tiene placa o no se puede fotografiar.</p>
+        ${['No tiene placa', 'Placa ilegible o dañada', 'Sin acceso a la placa'].map((m, i) => `<label style="display:flex;gap:10px;align-items:center;padding:10px;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:6px;font-size:14px"><input type="radio" name="placa-motivo" value="${m}" ${i === 0 ? 'checked' : ''}> ${m}</label>`).join('')}
+        <button type="button" id="placa-sin-ok" style="width:100%;height:46px;margin-top:8px;border-radius:12px;background:#334155;color:#fff;font-weight:700;font-size:14px">Marcar sin placa</button>`);
+      document.getElementById('placa-sin-ok').onclick = async () => {
+        const motivo = (document.querySelector('input[name="placa-motivo"]:checked') || {}).value || 'No tiene placa';
+        await encolarPlaca(code, { fotos: [], sinPlaca: true, motivo });
+        showMobToast('Equipo marcado sin placa', 'info');
+      };
     }
 
     async function closeOrderInMobile(orderId) {
