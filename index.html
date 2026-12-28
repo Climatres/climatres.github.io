@@ -2176,7 +2176,8 @@
       document.getElementById('a1-tecnico').innerText = appState.currentUser?.nombre || 'Técnico';
       renderPlacaA1(eq);
 
-      const assigned = eq.checklistsAsignados || [];
+      // Act. 40: solo checklists que existen y están activos (salvo el del informe que se está corrigiendo)
+      const assigned = (eq.checklistsAsignados || []).filter(n => n === preselectTpl || appState.plantillas.some(p => p.name === n && (p.status || 'Activo') === 'Activo'));
       const tplSel = document.getElementById('select-template');
       tplSel.innerHTML = '<option value=""></option>' + assigned.map(name => {
             const tplObj = appState.plantillas.find(p => p.name === name);
@@ -3502,7 +3503,7 @@
       const key = document.getElementById('prev-mes')?.value || mesActualKey();
       const it = preventivosDelMes(key).find(x => x.eq.code === code);
       startChecklistFlow('qr', null, { tipoMant: it ? (TIPO_POR_MESES[Number(it.plan.periodicidadMeses)] || '') : '' });
-      const tpl = (eq.checklistsAsignados || []).find(n => /prevent/i.test((appState.plantillas.find(p => p.name === n) || {}).classification || n));
+      const tpl = (eq.checklistsAsignados || []).find(n => { const p = appState.plantillas.find(x => x.name === n && (x.status || 'Activo') === 'Activo'); return p && /prevent/i.test(p.classification || ''); });
       document.getElementById('input-qr-code').value = code;
       document.getElementById('select-equipment').value = code;
       onEquipmentSelected(code, tpl || null);
