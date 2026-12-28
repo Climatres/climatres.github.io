@@ -75,6 +75,7 @@
           </button>
         </form>
 
+        <button type="button" onclick="abrirRecuperarClave()" class="w-full text-sm font-bold text-c3-action min-h-11">¿Olvidaste tu contraseña?</button>
         <p id="login-mode-hint" class="text-xs text-c3-text2 text-center leading-relaxed"></p>
 
         <details id="login-server-box" class="text-sm">
@@ -474,17 +475,18 @@
         <div class="flex items-end justify-between gap-3">
           <div>
             <p class="text-xs font-medium text-c3-text2">Trazabilidad en terreno</p>
-            <h3 class="text-lg font-bold">Historial de checklists</h3>
+            <h3 class="text-lg font-bold">Historial del equipo</h3>
           </div>
           <button type="button" onclick="descargarResumenHistorialPDF()" class="h-11 px-3 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl shrink-0"><i class="fa-solid fa-file-pdf mr-1.5"></i>PDF</button>
         </div>
         <div class="bg-c3-surface border border-c3-border rounded-xl p-3 space-y-2">
           <div class="relative">
             <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-c3-text2 text-sm"></i>
-            <input type="search" id="hist-buscar" oninput="renderHistorialLista()" placeholder="Código o folio" style="padding-right:118px" class="w-full h-11 pl-10 pr-3 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text placeholder:text-c3-text2/60 focus:outline-none focus:border-c3-action">
+            <input type="search" id="hist-buscar" oninput="renderHistorialLista()" onkeydown="if(event.key==='Enter'){event.preventDefault();buscarHistorialEquipo();}" enterkeyhint="search" placeholder="Código del equipo" style="padding-right:118px" class="w-full h-11 pl-10 pr-3 bg-c3-surface border border-c3-border rounded-xl text-base text-c3-text placeholder:text-c3-text2/60 focus:outline-none focus:border-c3-action">
             <button type="button" onclick="abrirEscanerHistorial()" aria-label="Escanear QR del equipo" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); height:36px; padding:0 11px; border-radius:9px; display:inline-flex; align-items:center; gap:6px; font-size:13px;" class="bg-c3-action active:bg-c3-pressed text-white font-bold"><i class="fa-solid fa-qrcode"></i>Escanear</button>
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="buscarHistorialEquipo()" class="w-full h-11 bg-c3-action active:bg-c3-pressed text-white font-bold text-sm rounded-xl"><i class="fa-solid fa-clock-rotate-left mr-1.5"></i>Ver historial del equipo</button>
+          <div class="grid grid-cols-2 gap-2" style="display:none" aria-hidden="true">
             <select id="hist-f-cliente" onchange="histFiltro('cliente')" aria-label="Cliente" class="h-11 px-2.5 bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text focus:outline-none focus:border-c3-action min-w-0 w-full col-span-2"></select>
             <select id="hist-f-tecnico" onchange="histFiltro('tecnico')" aria-label="Técnico" class="hidden h-11 px-2.5 bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text focus:outline-none focus:border-c3-action min-w-0 w-full"></select>
             <select id="hist-f-ubicacion" onchange="histFiltro('ubicacion')" aria-label="Ubicación" class="h-11 px-2.5 bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text focus:outline-none focus:border-c3-action min-w-0 w-full"></select>
@@ -501,7 +503,7 @@
           </div>
           <div class="flex items-center justify-between text-xs text-c3-text2">
             <span id="hist-contador"></span>
-            <button type="button" onclick="limpiarFiltrosHistorial()" class="font-bold text-c3-action min-h-9">Limpiar filtros</button>
+            <button type="button" onclick="limpiarFiltrosHistorial()" class="font-bold text-c3-action min-h-9">Limpiar</button>
           </div>
         </div>
         <div id="historial-cards-list" class="space-y-2.5"></div>
@@ -2148,7 +2150,7 @@
       const found = appState.equipos.find(e => String(e.code).toUpperCase() === clean);
       if (found) {
         onEquipmentSelected(found.code);
-        if (fromScanner) showMobToast(`Equipo detectado: ${found.code} (${found.marca})`, 'success');
+        if (fromScanner) showMobToast(`Equipo detectado: ${found.code}${found.tipo ? ' (' + found.tipo + ')' : ''}`, 'success');
       } else {
         mostrarEquipo(false, clean.length >= 4 ? `El código "${clean}" no está en tu catálogo. Revisa el código o toca Sincronizar.` : null);
         if (fromScanner) showMobToast(`El código "${clean}" no está en el catálogo del teléfono.`, 'warning');
@@ -3103,10 +3105,11 @@
       document.getElementById('hist-f-tipo').value = '';
       document.getElementById('hist-buscar').value = code;
       renderHistorialView();
+      buscarHistorialEquipo();
       const n = historialFiltrado().length;
       const eq = appState.equipos.find(e => String(e.code).toUpperCase() === code);
-      if (n) showMobToast(`Equipo ${code}${eq ? ' · ' + [eq.tipo, eq.marca].filter(Boolean).join(' ') : ''}: ${n} informe${n === 1 ? '' : 's'}`, 'success');
-      else showMobToast(`El equipo ${code} no tiene informes en el historial del teléfono.`, 'warning');
+      if (n) showMobToast(`Equipo ${code}${eq ? ' · ' + [eq.tipo, codigoInterno(eq)].filter(Boolean).join(' · ') : ''}: ${n} informe${n === 1 ? '' : 's'}`, 'success');
+      else if (!navigator.onLine) showMobToast(`Sin señal: el equipo ${code} no tiene informes guardados en el teléfono.`, 'warning');
     }
     function datosLugar(c) {
       if (c.isExpress) return { cliente: c.expressData?.razonSocial || 'Cliente Express', ubicacion: c.expressData?.ubicacion || '', zona: '' };
@@ -3259,7 +3262,7 @@
       return String(w.answer || (w.realizado ? 'Realizado' : '')).trim().toLowerCase() === 'realizado';
     }
     async function descargarInformePDF(chkId) {
-      const c = appState.checklistHistory.find(x => x.id === chkId); if (!c) return;
+      const c = buscarInformeApp(chkId); if (!c) return;
       try {
         await cargarLogo();
         const l = datosLugar(c);
@@ -3272,7 +3275,7 @@
         doc.autoTable({ startY: y, theme: 'grid', styles: { fontSize: 8.5, cellPadding: 1.8 }, columnStyles: { 0: { fontStyle: 'bold', fillColor: [244, 247, 250], cellWidth: 38 } },
           body: [['Cliente', l.cliente], ['RUT', cli.rut || c.expressData?.rut || '-'], ['Dirección', cli.direccion || c.expressData?.direccion || '-'],
             ['Ubicación / zona', [l.ubicacion, l.zona].filter(Boolean).join(' / ') || '-'],
-            ['Equipo', c.isExpress ? (c.expressData?.tipoEquipo || 'Express') : `${c.equipCode} · ${[eq.tipo, codigoInterno(eq), eq.capacidad].filter(x => x && !/^no especificado$/i.test(x)).join(' · ')}`],
+            ['Equipo', c.isExpress ? (c.expressData?.tipoEquipo || 'Express') : `${c.equipCode} · ${[eq.tipo, codigoInterno(eq)].filter(x => x && !/^no especificado$/i.test(x)).join(' · ')}`],
             ['Checklist', `${c.checklistName} (${c.classification || '-'})`], ['Tipo de mantenimiento', c.tipoMantenimiento || '-'], ['Técnico', c.technician || '-'], ['Fecha', c.date], ['Estado de visado', c.visado || 'Pendiente']] });
         y = sec(doc.lastAutoTable.finalY + 8, 'Área 2 · Detalle del trabajo');
         doc.autoTable({ startY: y, theme: 'grid', headStyles: cab, styles: { fontSize: 8.5, cellPadding: 1.8 }, columnStyles: { 1: { cellWidth: 70 } },
@@ -3429,8 +3432,8 @@
               <span class="font-mono text-sm font-semibold">${esc(x.eq.code)}</span>
               ${h ? pill(h.visado === 'Aprobado' ? 'Realizado' : 'Realizado · en visado', 'ok', 'fa-circle-check') : pill('Pendiente', 'warn')}
             </div>
-            <p class="text-[15px] font-semibold leading-snug">${esc(x.eq.tipo)} · ${esc(x.eq.marca)}</p>
-            <p class="text-[13px] text-c3-text2">Zona: ${esc(x.eq.zona || '-')}${x.eq.capacidad ? ' · ' + esc(x.eq.capacidad) : ''}</p>
+            <p class="text-[15px] font-semibold leading-snug">${esc([x.eq.tipo, codigoInterno(x.eq)].filter(Boolean).join(' · '))}</p>
+            <p class="text-[13px] text-c3-text2">Zona: ${esc(x.eq.zona || '-')}</p>
             ${h ? `<p class="text-[13px] text-c3-text"><i class="fa-solid fa-user-check text-c3-okfg mr-1"></i>${h.tipoMantenimiento ? esc(h.tipoMantenimiento) + ' · ' : ''}${esc(h.technician || '—')} · ${esc(String(h.date).split('-').reverse().join('-'))}</p>`
                 : textoUltimoMant(x.eq.code, true)}
             ${h ? ''
@@ -3515,7 +3518,7 @@
     }
 
     function openReport3AreasPreview(chkId) {
-      const c = appState.checklistHistory.find(x => x.id === chkId);
+      const c = buscarInformeApp(chkId);
       if (!c) return;
       document.getElementById('preview-modal-title').innerText = `${c.id} · ${c.checklistName}`;
       const section = (title, body) => `
@@ -3740,6 +3743,115 @@
         await encolarPlaca(code, { fotos: [], sinPlaca: true, motivo });
         showMobToast('Equipo marcado sin placa', 'info');
       };
+    }
+
+    // =========================================================================
+    // Act. 39: HISTORIAL POR EQUIPO (solo QR o código) + RECUPERAR CONTRASEÑA
+    // =========================================================================
+    let histRemoto = { code: '', informes: [], cargando: false, error: '' };
+    function buscarInformeApp(id) { return appState.checklistHistory.find(x => x.id === id) || (histRemoto.informes || []).find(x => x.id === id); }
+    historialFiltrado = function () {
+      const q = (document.getElementById('hist-buscar').value || '').trim().toUpperCase();
+      if (!q) return [];
+      const porId = {};
+      appState.checklistHistory.filter(c => String(c.equipCode || '').toUpperCase() === q).forEach(c => { porId[c.id] = c; });
+      if (histRemoto.code === q) (histRemoto.informes || []).forEach(c => { if (!porId[c.id]) porId[c.id] = c; });
+      return Object.values(porId).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    };
+    async function buscarHistorialEquipo() {
+      const inp = document.getElementById('hist-buscar');
+      const q = (inp.value || '').trim().toUpperCase();
+      if (!q) { showMobToast('Escanea el QR o escribe el código del equipo', 'warning'); return; }
+      inp.value = q; histEquipo = q;
+      if (!navigator.onLine || !appState.token) { histRemoto = { code: q, informes: [], error: 'sin señal' }; renderHistorialLista(); return; }
+      histRemoto = { code: q, informes: [], cargando: true };
+      renderHistorialLista();
+      try {
+        const r = await postToServer({ action: 'historialEquipo', equipCode: q });
+        histRemoto = { code: q, informes: (r && r.informes) || [], existe: r && r.existe, sinPermiso: r && r.sinPermiso, error: r && r.ok ? '' : ((r && r.error) || 'error') };
+      } catch (e) { histRemoto = { code: q, informes: [], error: 'sin conexión' }; }
+      if ((document.getElementById('hist-buscar').value || '').trim().toUpperCase() === q) renderHistorialLista();
+    }
+    const _renderHistLista = renderHistorialLista;
+    renderHistorialLista = function () {
+      const q = (document.getElementById('hist-buscar').value || '').trim().toUpperCase();
+      const cont = document.getElementById('historial-cards-list');
+      const mios = appState.checklistHistory.filter(c => c.visado === 'Rechazado' && esInformeMio(c));
+      const devueltos = mios.length ? `<div class="bg-c3-surface border border-c3-border rounded-xl p-4 space-y-2">
+          <p class="text-sm font-bold text-c3-errfg"><i class="fa-solid fa-rotate-left mr-1"></i>Informes devueltos para corregir (${mios.length})</p>
+          ${mios.map(c => `<div class="flex items-center justify-between gap-2 border-t border-c3-border pt-2"><span class="text-[13px] min-w-0"><b class="font-mono">${esc(c.isExpress ? 'Express' : c.equipCode)}</b> · ${esc(c.checklistName)}<br><span class="text-c3-text2">${esc(c.date)} · ${esc(c.rechazoMotivo || '')}</span></span>
+            <button type="button" onclick="editRejectedReport('${esc(c.id)}')" class="h-10 px-3 bg-c3-action text-white font-bold text-sm rounded-xl shrink-0">Corregir</button></div>`).join('')}</div>` : '';
+      if (!q) {
+        document.getElementById('hist-contador').innerText = '';
+        cont.innerHTML = devueltos + '<div class="p-8 text-center bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text2"><i class="fa-solid fa-qrcode text-2xl text-c3-action mb-2 block"></i>Escanea el QR o escribe el código del equipo para ver su historial.</div>';
+        return;
+      }
+      if (histRemoto.code === q && histRemoto.cargando) { document.getElementById('hist-contador').innerText = ''; cont.innerHTML = '<div class="p-8 text-center bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text2">Buscando el historial del equipo ' + esc(q) + '…</div>'; return; }
+      _renderHistLista();
+      const n = historialFiltrado().length;
+      document.getElementById('hist-contador').innerText = `Equipo ${q} · ${n} informe${n === 1 ? '' : 's'}`;
+      if (!n) {
+        const eq = appState.equipos.find(e => String(e.code).toUpperCase() === q);
+        const msg = histRemoto.code !== q ? 'Presiona "Ver historial del equipo" para buscarlo.'
+          : histRemoto.error ? 'Sin conexión: solo se muestran los informes guardados en este teléfono, y no hay ninguno de este equipo.'
+          : histRemoto.existe === false && !eq ? 'No existe un equipo con el código ' + esc(q) + '.'
+          : histRemoto.sinPermiso ? 'No tienes acceso a este equipo.'
+          : 'El equipo ' + esc(q) + ' aún no tiene informes.';
+        cont.innerHTML = '<div class="p-8 text-center bg-c3-surface border border-c3-border rounded-xl text-sm text-c3-text2">' + msg + '</div>';
+      }
+    };
+    const _limpiarHist = limpiarFiltrosHistorial;
+    limpiarFiltrosHistorial = function () { histRemoto = { code: '', informes: [] }; _limpiarHist(); };
+
+    function recPantalla(html) {
+      document.getElementById('rec-clave')?.remove();
+      const d = document.createElement('div'); d.id = 'rec-clave';
+      d.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(5,10,48,.75);display:flex;align-items:center;justify-content:center;padding:18px';
+      d.innerHTML = `<div style="background:#fff;width:100%;max-width:420px;border-radius:18px;padding:18px;color:#0B132B">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><b style="font-size:16px;color:#002060">Recuperar contraseña</b>
+        <button type="button" onclick="document.getElementById('rec-clave').remove()" aria-label="Cerrar" style="width:36px;height:36px;border-radius:10px;background:#f1f5f9"><i class="fa-solid fa-xmark"></i></button></div>${html}
+        <p id="rec-msg" style="min-height:18px;font-size:13px;font-weight:700;margin:8px 0 0"></p></div>`;
+      document.body.appendChild(d);
+    }
+    const recInput = (id, tipo, ph, extra) => `<input id="${id}" type="${tipo}" placeholder="${ph}" ${extra || ''} style="width:100%;height:46px;padding:0 12px;border:1px solid #cbd5e1;border-radius:12px;font-size:16px;margin-top:8px">`;
+    const recBoton = (txt, on) => `<button type="button" onclick="${on}" style="width:100%;height:48px;margin-top:12px;border-radius:12px;background:#0070C0;color:#fff;font-weight:700;font-size:15px">${txt}</button>`;
+    function recMsg(t, ok) { const m = document.getElementById('rec-msg'); if (m) { m.textContent = t; m.style.color = ok ? '#047857' : '#b91c1c'; } }
+    function abrirRecuperarClave() {
+      const em = document.getElementById('login-email')?.value || '';
+      recPantalla(`<p style="font-size:14px;color:#475569">Escribe tu correo. Te enviaremos un código de 6 números para crear una nueva contraseña.</p>
+        ${recInput('rec-email', 'email', 'tu@correo.cl', 'autocomplete="email" value="' + esc(em) + '"')}${recBoton('Enviar código', 'recEnviarCodigo()')}`);
+    }
+    async function recEnviarCodigo() {
+      const email = (document.getElementById('rec-email').value || '').trim();
+      if (!email) { recMsg('Escribe tu correo'); return; }
+      if (!navigator.onLine) { recMsg('Necesitas conexión a internet'); return; }
+      recMsg('Enviando…', true);
+      try {
+        const r = await postToServer({ action: 'recuperarClave', email });
+        if (!r || !r.ok) { recMsg((r && r.error) || 'No se pudo enviar'); return; }
+        recPantalla(`<p style="font-size:14px;color:#475569">${esc(r.mensaje || '')}</p>
+          <input type="hidden" id="rec-email" value="${esc(email)}">
+          ${recInput('rec-codigo', 'text', 'Código de 6 números', 'inputmode="numeric" maxlength="6" autocomplete="one-time-code"')}
+          ${recInput('rec-nueva', 'password', 'Nueva contraseña (mín. 8, letras y números)', 'autocomplete="new-password"')}
+          ${recInput('rec-repite', 'password', 'Repite la nueva contraseña', 'autocomplete="new-password"')}
+          ${recBoton('Guardar nueva contraseña', 'recConfirmar()')}
+          <button type="button" onclick="abrirRecuperarClave()" style="width:100%;min-height:40px;margin-top:6px;font-size:13px;font-weight:700;color:#0070C0">Pedir otro código</button>`);
+      } catch (e) { recMsg('No hay conexión con el servidor'); }
+    }
+    async function recConfirmar() {
+      const email = document.getElementById('rec-email').value, codigo = (document.getElementById('rec-codigo').value || '').trim();
+      const nueva = document.getElementById('rec-nueva').value, rep = document.getElementById('rec-repite').value;
+      if (!/^\d{6}$/.test(codigo)) { recMsg('El código tiene 6 números'); return; }
+      if (nueva !== rep) { recMsg('Las contraseñas no coinciden'); return; }
+      recMsg('Guardando…', true);
+      try {
+        const r = await postToServer({ action: 'confirmarClave', email, codigo, nueva });
+        if (!r || !r.ok) { recMsg((r && r.error) || 'No se pudo guardar'); return; }
+        document.getElementById('rec-clave').remove();
+        const le = document.getElementById('login-email'), lp = document.getElementById('login-pass');
+        if (le) le.value = email; if (lp) { lp.value = ''; lp.focus(); }
+        showMobToast(r.mensaje || 'Contraseña cambiada. Ya puedes ingresar.', 'success');
+      } catch (e) { recMsg('No hay conexión con el servidor'); }
     }
 
     async function closeOrderInMobile(orderId) {
