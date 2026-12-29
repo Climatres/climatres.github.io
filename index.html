@@ -213,11 +213,27 @@
           <i class="fa-solid fa-chevron-right text-c3-text2"></i>
         </button>
 
+        <!-- OPCIÓN 4: AUDITORÍAS (Act. 46) — visible si el técnico tiene proyectos asignados -->
+        <button type="button" id="home-auditoria-btn" onclick="C3AudApp.abrir()" class="hidden w-full text-left p-4 bg-c3-surface border border-c3-border rounded-xl flex items-center gap-3.5 active:bg-c3-bg">
+          <div class="relative w-12 h-12 rounded-xl bg-c3-soft text-c3-action flex items-center justify-center text-xl shrink-0">
+            <i class="fa-solid fa-clipboard-check"></i>
+            <span id="home-auditoria-badge" class="hidden absolute -top-2 -right-2 min-w-[24px] h-6 px-1.5 rounded-full bg-c3-err text-white text-xs font-bold flex items-center justify-center border-2 border-c3-surface">0</span>
+          </div>
+          <div class="flex-1 min-w-0">
+            <h4 class="text-[15px] font-semibold leading-tight">Auditorías</h4>
+            <p id="home-auditoria-txt" class="mt-0.5 text-[13px] text-c3-text2 leading-snug">Levantamiento de equipos por proyecto</p>
+          </div>
+          <i class="fa-solid fa-chevron-right text-c3-text2"></i>
+        </button>
+
       </section>
 
       <!-- =================================================================== -->
       <!-- VISTA 2: EJECUCIÓN DE CHECKLIST                                     -->
       <!-- =================================================================== -->
+      <!-- VISTA: AUDITORÍAS (Act. 46) -->
+      <section id="tab-view-auditoria" class="hidden space-y-3"></section>
+
       <section id="tab-view-checklist" class="hidden space-y-3">
         <div class="flex items-center justify-between">
           <button type="button" onclick="pasoAnterior()" class="min-h-11 pr-3 text-sm font-bold text-c3-action flex items-center gap-2">
@@ -2127,7 +2143,7 @@
           if (detector) return null;
         }
         if (typeof jsQR !== 'function') return null;
-        const esc = Math.min(1, 1280 / video.videoWidth), w = Math.round(video.videoWidth * esc), h = Math.round(video.videoHeight * esc);
+        const escala = Math.min(1, 1280 / video.videoWidth), w = Math.round(video.videoWidth * escala), h = Math.round(video.videoHeight * escala);
         if (!canvas) { canvas = document.createElement('canvas'); ctx = canvas.getContext('2d', { willReadFrequently: true }); }
         if (canvas.width !== w) { canvas.width = w; canvas.height = h; }
         ctx.drawImage(video, 0, 0, w, h);
@@ -3943,5 +3959,326 @@
       else showMobToast('Orden cerrada sin conexión; se sincronizará al conectar', 'info');
     }
   </script>
+<script>
+  /* ===========================================================================
+   * Act. 46 — Auditorías en terreno (APP)
+   * El técnico ve los proyectos de auditoría que le asignaron (En curso), elige la plantilla
+   * (tipo de equipo) y levanta un informe por equipo: Área 1 (datos del equipo), Área 2
+   * (preguntas de la plantilla) y Área 3 (estado, desgaste, vida útil, correctivo, fotos).
+   * Funciona sin conexión: borradores y envíos quedan guardados (cifrados) en el teléfono.
+   * =========================================================================== */
+  (function () {
+    const K = { cache: 'c3_aud_cache', idx: 'c3_aud_borr_idx', borr: id => 'c3_aud_borr_' + id, cola: 'c3_aud_cola' };
+    const VIDA = ['Mayor a 5 años', 'Menor a 5 años', 'Menor a 3 años', 'Requiere reemplazo'];
+    const MAX_FOTOS = 15;
+    const A = window.C3AudApp = { cache: { proyectos: [], plantillas: [], informes: [], at: null }, idx: [], cola: [], vista: 'lista', proyectoId: null, form: null, enviando: false };
+    const yo = () => String((appState.currentUser && appState.currentUser.email) || '').toLowerCase();
+    const enLinea = () => navigator.onLine && !!appState.gasUrl && !!appState.token;
+    const hoy = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+    const fechaCl = s => String(s || '').slice(0, 10).split('-').reverse().join('-');
+    const claseDesgaste = d => { d = +d; if (d === '' || isNaN(d)) return ['', '#64748b']; return d <= 15 ? ['Excelente', '#047857'] : d <= 30 ? ['Bueno', '#16a34a'] : d <= 50 ? ['Desgaste medio', '#ca8a04'] : d <= 65 ? ['Deteriorado', '#ea580c'] : d <= 85 ? ['Crítico', '#dc2626'] : ['Fin de ciclo de vida', '#7f1d1d']; };
+    const $ = id => document.getElementById(id);
+    const sec = () => $('tab-view-auditoria');
+    let guardando = Promise.resolve();
+    const enFila = fn => (guardando = guardando.then(fn, fn));
+
+    /* ---------- almacenamiento ---------- */
+    async function cargarLocal() {
+      try { A.cache = Object.assign(A.cache, await C3OfflineDB.get(K.cache, null) || {}); } catch (e) {}
+      try { A.idx = await C3OfflineDB.get(K.idx, []) || []; } catch (e) { A.idx = []; }
+      try { A.cola = await C3OfflineDB.get(K.cola, []) || []; } catch (e) { A.cola = []; }
+    }
+    const guardarCache = () => enFila(() => C3OfflineDB.set(K.cache, A.cache));
+    const guardarCola = () => enFila(() => C3OfflineDB.set(K.cola, A.cola));
+    function guardarBorrador(f) {
+      const d = JSON.parse(JSON.stringify(f)); d.actualizado = new Date().toISOString();
+      const res = { id: d.id, owner: d.owner, proyectoId: d.proyectoId, plantillaId: d.plantillaId, tipoEquipo: d.tipoEquipo, ubicacion: d.area1.ubicacion, numero: d.area1.numero, actualizado: d.actualizado, correccion: !!d.correccion };
+      A.idx = [res].concat(A.idx.filter(x => x.id !== d.id));
+      return enFila(async () => { await C3OfflineDB.set(K.borr(d.id), d); await C3OfflineDB.set(K.idx, A.idx); });
+    }
+    function borrarBorrador(id) {
+      A.idx = A.idx.filter(x => x.id !== id);
+      return enFila(async () => { await C3OfflineDB.del(K.borr(id)); await C3OfflineDB.set(K.idx, A.idx); });
+    }
+    const misBorradores = pid => A.idx.filter(x => x.owner === yo() && (!pid || x.proyectoId === pid));
+    const miCola = pid => A.cola.filter(x => x.owner === yo() && (!pid || x.record.proyectoId === pid));
+    const proyecto = id => A.cache.proyectos.find(p => p.id === id);
+    const plantilla = id => A.cache.plantillas.find(t => t.id === id);
+
+    /* ---------- servidor ---------- */
+    A.refrescar = async function (silencioso) {
+      if (!enLinea()) { if (!silencioso) showMobToast('Sin conexión: se muestran los proyectos guardados en el teléfono', 'info'); return false; }
+      try {
+        const r = await postToServer({ action: 'auditoriaProyectos' });
+        if (!r || !r.ok) { if (!silencioso) showMobToast((r && r.error) || 'No se pudo actualizar Auditorías', 'warning'); return false; }
+        A.cache = { proyectos: r.proyectos || [], plantillas: r.plantillas || [], informes: r.informes || [], at: new Date().toISOString(), owner: yo() };
+        await guardarCache();
+        return true;
+      } catch (e) { if (!silencioso && e.message !== 'auth') showMobToast('No se pudo conectar con el servidor', 'warning'); return false; }
+    };
+    A.procesarCola = async function () {
+      if (A.enviando || !enLinea()) return;
+      const pend = miCola(); if (!pend.length) return;
+      A.enviando = true; let ok = 0;
+      try {
+        for (const it of pend) {
+          it.error = ''; it.estado = 'Enviando';
+          pintarSiVisible();
+          try {
+            for (let i = 0; i < it.fotos.length; i++) {
+              const f = it.fotos[i]; if (f.fileId) continue;
+              const r = await postToServer({ action: 'auditoriaFoto', proyectoId: it.record.proyectoId, informeId: it.record.id, idx: i, dataUrl: f.dataUrl });
+              if (!r || !r.ok) throw new Error((r && r.error) || 'No se pudo subir una foto');
+              f.fileId = r.fileId; delete f.dataUrl; await guardarCola();
+            }
+            const rec = Object.assign({}, it.record, { fotos: it.fotos.map(f => ({ fileId: f.fileId, placa: !!f.placa })) });
+            const r = await postToServer({ action: 'auditoriaInforme', record: rec });
+            if (!r || !r.ok) throw new Error((r && r.error) || 'El servidor no aceptó el informe');
+            A.cola = A.cola.filter(x => x !== it); await guardarCola();
+            A.cache.informes = [r.informe].concat(A.cache.informes.filter(x => x.id !== r.informe.id)); await guardarCache();
+            ok++;
+          } catch (e) {
+            if (e.message === 'auth') break;
+            it.estado = 'Error'; it.error = navigator.onLine ? e.message : 'Sin conexión: se reintenta solo'; await guardarCola();
+          }
+        }
+      } finally { A.enviando = false; }
+      if (ok) showMobToast(ok === 1 ? 'Informe de auditoría enviado' : ok + ' informes de auditoría enviados', 'success');
+      pintarSiVisible(); A.pintarInicio();
+    };
+
+    /* ---------- tarjeta en Inicio ---------- */
+    A.pintarInicio = function () {
+      const b = $('home-auditoria-btn'); if (!b) return;
+      const proys = A.cache.owner === yo() ? A.cache.proyectos : [];
+      const dev = (A.cache.owner === yo() ? A.cache.informes : []).filter(i => i.visado === 'Rechazado').length;
+      const pend = miCola().length, bor = misBorradores().length;
+      b.classList.toggle('hidden', !proys.length && !pend && !bor);
+      const n = dev + pend;
+      const badge = $('home-auditoria-badge'); if (badge) { badge.classList.toggle('hidden', !n); badge.innerText = n; }
+      const t = $('home-auditoria-txt');
+      if (t) t.innerText = [proys.length ? proys.length + ' proyecto' + (proys.length === 1 ? '' : 's') + ' en curso' : '', bor ? bor + ' en curso' : '', pend ? pend + ' por enviar' : '', dev ? dev + ' devuelto' + (dev === 1 ? '' : 's') : ''].filter(Boolean).join(' · ') || 'Levantamiento de equipos por proyecto';
+    };
+
+    /* ---------- navegación ---------- */
+    const VISTAS_APP = ['inicio', 'checklist', 'preventivo', 'historial', 'ordenes', 'rrhh'];
+    A.abrir = async function () {
+      stopCameraQRScanner && stopCameraQRScanner();
+      VISTAS_APP.forEach(v => $('tab-view-' + v) && $('tab-view-' + v).classList.add('hidden'));
+      sec().classList.remove('hidden');
+      A.vista = 'lista'; A.form = null; pintar(); window.scrollTo(0, 0);
+      if (await A.refrescar(true)) pintar();
+      A.procesarCola();
+    };
+    A.salir = function () { sec().classList.add('hidden'); A.form = null; switchMobileTab('inicio'); };
+    const _sw = window.switchMobileTab;
+    window.switchMobileTab = function () { if (A.form) guardarBorrador(A.form); A.form = null; sec() && sec().classList.add('hidden'); return _sw.apply(this, arguments); };
+    try { switchMobileTab = window.switchMobileTab; } catch (e) {}
+    A.verProyecto = function (id) { if (A.form) guardarBorrador(A.form); A.form = null; A.vista = 'proyecto'; A.proyectoId = id; pintar(); window.scrollTo(0, 0); };
+    function pintarSiVisible() { if (sec() && !sec().classList.contains('hidden') && A.vista !== 'form') pintar(); }
+
+    /* ---------- vistas ---------- */
+    const chip = (txt, bg, fg) => `<span style="display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:${bg};color:${fg};font-size:11px;font-weight:700">${esc(txt)}</span>`;
+    const chipVisado = v => v === 'Aprobado' ? chip('Aprobado', '#dcfce7', '#166534') : v === 'Rechazado' ? chip('Devuelto', '#fee2e2', '#991b1b') : chip('En visado', '#e0f2fe', '#075985');
+    const cab = (titulo, sub, volver) => `<div style="display:flex;align-items:center;gap:10px"><button type="button" id="aud-volver" onclick="${volver}" style="width:42px;height:42px;border-radius:12px;border:1px solid #d9e1ec;background:#fff;color:#002060" aria-label="Volver"><i class="fa-solid fa-arrow-left"></i></button>
+      <div style="min-width:0"><p style="font-size:12px;color:#64748b;margin:0">${sub}</p><h3 style="font-size:17px;font-weight:800;margin:0;color:#002060">${titulo}</h3></div></div>`;
+    const tarjeta = (html, estilo) => `<div style="background:#fff;border:1px solid #d9e1ec;border-radius:14px;padding:14px;${estilo || ''}">${html}</div>`;
+    const btnP = (txt, on, id, estilo) => `<button type="button" ${id ? `id="${id}"` : ''} onclick="${on}" style="width:100%;height:48px;border-radius:12px;background:#0070C0;color:#fff;font-weight:700;font-size:15px;${estilo || ''}">${txt}</button>`;
+    const btnS = (txt, on, id, estilo) => `<button type="button" ${id ? `id="${id}"` : ''} onclick="${on}" style="height:40px;padding:0 14px;border-radius:10px;border:1.5px solid #0070C0;background:#fff;color:#0070C0;font-weight:700;font-size:13px;${estilo || ''}">${txt}</button>`;
+
+    function pintar() {
+      const s = sec(); if (!s) return;
+      if (A.vista === 'form' && A.form) { s.innerHTML = vistaForm(); return; }
+      if (A.vista === 'proyecto' && proyecto(A.proyectoId)) { s.innerHTML = vistaProyecto(proyecto(A.proyectoId)); return; }
+      A.vista = 'lista'; s.innerHTML = vistaLista();
+    }
+    A.pintar = pintar;
+    function vistaLista() {
+      const proys = A.cache.owner === yo() ? A.cache.proyectos : [];
+      const huerfanos = misBorradores().filter(b => !proyecto(b.proyectoId)).length + miCola().filter(c => !proyecto(c.record.proyectoId)).length;
+      return cab('Auditorías', 'Levantamiento por equipo', 'C3AudApp.salir()')
+        + (A.cache.at ? `<p style="font-size:12px;color:#64748b">Actualizado ${esc(fechaCl(A.cache.at))} ${esc(String(A.cache.at).slice(11, 16))} ${enLinea() ? '' : '· sin conexión'}</p>` : '')
+        + (proys.length ? proys.map(p => {
+          const inf = A.cache.informes.filter(i => i.proyectoId === p.id), dev = inf.filter(i => i.visado === 'Rechazado').length;
+          const bor = misBorradores(p.id).length, col = miCola(p.id).length;
+          return `<button type="button" data-aud-proy="${esc(p.id)}" onclick="C3AudApp.verProyecto('${esc(p.id)}')" style="width:100%;text-align:left;background:#fff;border:1px solid #d9e1ec;border-radius:14px;padding:14px;display:block">
+            <p style="font-family:monospace;font-size:12px;font-weight:700;color:#0070C0;margin:0">${esc(p.codigo)}</p>
+            <p style="font-size:16px;font-weight:800;color:#0f172a;margin:2px 0">${esc(p.nombre)}</p>
+            <p style="font-size:13px;color:#475569;margin:0">${esc([p.razonSocial, p.direccion, p.comuna].filter(Boolean).join(' · '))}</p>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${chip(inf.length + ' enviado' + (inf.length === 1 ? '' : 's'), '#f1f5f9', '#334155')}${bor ? chip(bor + ' en curso', '#fef9c3', '#854d0e') : ''}${col ? chip(col + ' por enviar', '#ffedd5', '#9a3412') : ''}${dev ? chip(dev + ' devuelto' + (dev === 1 ? '' : 's'), '#fee2e2', '#991b1b') : ''}</div></button>`;
+        }).join('') : tarjeta('<p style="margin:0;font-size:14px;color:#475569">No tienes proyectos de auditoría asignados en curso. Si deberías tener uno, pide al administrador que te agregue en el proyecto.</p>'))
+        + (huerfanos ? tarjeta(`<p style="margin:0;font-size:13px;color:#9a3412">Tienes ${huerfanos} informe(s) de un proyecto que ya no está en curso o no tienes asignado. Quedan guardados en el teléfono; avisa al administrador.</p>`) : '')
+        + btnS('<i class="fa-solid fa-rotate"></i> Actualizar', 'C3AudApp.actualizarAhora()', 'aud-actualizar', 'width:100%');
+    }
+    A.actualizarAhora = async function () { const b = $('aud-actualizar'); if (b) b.innerText = 'Actualizando…'; await A.refrescar(false); await A.procesarCola(); pintar(); };
+
+    function vistaProyecto(p) {
+      const tpls = A.cache.plantillas.filter(t => t.proyectoId === p.id);
+      const bor = misBorradores(p.id), col = miCola(p.id);
+      const inf = A.cache.informes.filter(i => i.proyectoId === p.id).sort((a, b) => (b.numero || 0) - (a.numero || 0));
+      return cab(esc(p.nombre), esc(p.codigo), "C3AudApp.vista='lista';C3AudApp.pintar()")
+        + tarjeta(`<p style="font-size:14px;font-weight:800;color:#002060;margin:0 0 8px">Nuevo levantamiento · elige el tipo de equipo</p>
+          ${tpls.length ? tpls.map(t => `<button type="button" data-aud-tpl="${esc(t.id)}" onclick="C3AudApp.nuevo('${esc(p.id)}','${esc(t.id)}')" style="width:100%;text-align:left;margin-bottom:8px;padding:12px;border-radius:12px;border:1px solid #bfe6fa;background:#f0f9ff;display:flex;align-items:center;gap:10px">
+              <i class="fa-solid fa-clipboard-list" style="color:#0070C0;font-size:18px"></i><span style="flex:1"><b style="font-size:15px;color:#002060">${esc(t.tipoEquipo)}</b><br><span style="font-size:12px;color:#475569">${esc(t.nombre)} · ${t.preguntas.length} preguntas</span></span><i class="fa-solid fa-plus" style="color:#0070C0"></i></button>`).join('')
+            : '<p style="margin:0;font-size:13px;color:#64748b">Este proyecto aún no tiene plantillas asignadas.</p>'}`)
+        + (bor.length ? tarjeta(`<p style="font-size:14px;font-weight:800;color:#002060;margin:0 0 8px">En curso (${bor.length})</p>${bor.map(b => `<div data-aud-bor="${esc(b.id)}" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #f1f5f9">
+            <div style="flex:1;min-width:0"><b style="font-size:14px">${esc(b.tipoEquipo)}${b.numero ? ' · N° ' + esc(b.numero) : ''}</b>${b.correccion ? ' ' + chip('Corrección', '#fee2e2', '#991b1b') : ''}<br><span style="font-size:12px;color:#64748b">${esc(b.ubicacion || 'Sin ubicación')} · ${esc(fechaCl(b.actualizado))} ${esc(String(b.actualizado).slice(11, 16))}</span></div>
+            ${btnS('Continuar', `C3AudApp.continuar('${esc(b.id)}')`, 'aud-cont-' + esc(b.id))}<button type="button" onclick="C3AudApp.descartar('${esc(b.id)}')" aria-label="Descartar" style="width:40px;height:40px;border-radius:10px;border:1px solid #fecaca;background:#fff;color:#dc2626"><i class="fa-solid fa-trash"></i></button></div>`).join('')}`) : '')
+        + (col.length ? tarjeta(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><p style="font-size:14px;font-weight:800;color:#9a3412;margin:0">Por enviar (${col.length})</p>${btnS(A.enviando ? 'Enviando…' : 'Enviar ahora', 'C3AudApp.procesarCola()', 'aud-enviar-cola')}</div>
+            ${col.map(c => `<div style="padding:6px 0;border-top:1px solid #f1f5f9;font-size:13px"><b>${esc(c.record.tipoEquipo)}</b> · ${esc(c.record.area1.ubicacion)} ${c.estado === 'Enviando' ? chip('Enviando…', '#e0f2fe', '#075985') : ''}${c.error ? `<br><span style="color:#b91c1c">${esc(c.error)}</span>` : ''}</div>`).join('')}
+            <p style="font-size:12px;color:#64748b;margin:6px 0 0">Guardados en el teléfono. Se envían solos al tener señal.</p>`, 'border-color:#fed7aa') : '')
+        + tarjeta(`<p style="font-size:14px;font-weight:800;color:#002060;margin:0 0 4px">Mis informes enviados (${inf.length})</p>${inf.length ? inf.map(i => `<div data-aud-inf="${esc(i.id)}" style="padding:8px 0;border-top:1px solid #f1f5f9">
+            <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="font-size:14px">N° ${String(i.numero || '').padStart(3, '0')} · ${esc(i.tipoEquipo)}</b>${chipVisado(i.visado)}</div>
+            <span style="font-size:12px;color:#64748b">${esc(i.area1.ubicacion)}${i.area1.numero ? ' · Eq. ' + esc(i.area1.numero) : ''} · ${esc(fechaCl(i.fecha))}</span>
+            ${i.visado === 'Rechazado' ? `<div style="margin-top:6px;padding:8px;border-radius:10px;background:#fef2f2;color:#991b1b;font-size:13px"><b>Motivo:</b> ${esc(i.motivoRechazo || '')}</div>${btnS('<i class="fa-solid fa-pen"></i> Corregir', `C3AudApp.corregir('${esc(i.id)}')`, 'aud-corregir-' + esc(i.id), 'margin-top:6px;width:100%')}` : ''}</div>`).join('') : '<p style="margin:0;font-size:13px;color:#64748b">Aún no envías informes en este proyecto.</p>'}`);
+    }
+
+    /* ---------- formulario ---------- */
+    const nuevoId = () => 'AUDI-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+    A.nuevo = function (pid, tid) {
+      const t = plantilla(tid); if (!t) return;
+      A.form = { id: nuevoId(), owner: yo(), proyectoId: pid, plantillaId: tid, tipoEquipo: t.tipoEquipo, plantillaNombre: t.nombre, fecha: hoy(), creadoAt: new Date().toISOString(),
+        area1: { ubicacion: '', numero: '', marca: '', modelo: '', capacidad: '', capUnidad: 'BTU/h', serie: '' }, respuestas: {}, area3: { estado: '', desgaste: '', vidaUtil: '', correctivo: null, correctivoDetalle: '', observaciones: '' },
+        fotos: [], placa: null, fotosPrevias: [] };
+      A.vista = 'form'; guardarBorrador(A.form); pintar(); window.scrollTo(0, 0);
+    };
+    A.continuar = async function (id) {
+      const d = await C3OfflineDB.get(K.borr(id), null);
+      if (!d) { showMobToast('No se encontró ese borrador', 'warning'); borrarBorrador(id); pintar(); return; }
+      if (!plantilla(d.plantillaId)) { showMobToast('La plantilla de este informe ya no está en el proyecto. Actualiza o avisa al administrador.', 'warning'); return; }
+      A.form = d; A.vista = 'form'; A.proyectoId = d.proyectoId; pintar(); window.scrollTo(0, 0);
+    };
+    A.descartar = function (id) {
+      if (!confirm('¿Descartar este levantamiento? Se borran sus respuestas y fotos del teléfono.')) return;
+      borrarBorrador(id).then(() => { pintar(); A.pintarInicio(); showMobToast('Levantamiento descartado', 'info'); });
+    };
+    A.corregir = function (id) {
+      const i = A.cache.informes.find(x => x.id === id); if (!i) return;
+      const ya = misBorradores().find(b => b.id === id); if (ya) return A.continuar(id);
+      const resp = {}; (i.respuestas || []).forEach(r => { if (r.valor != null) resp[r.qid] = String(r.valor); });
+      A.form = { id: i.id, owner: yo(), proyectoId: i.proyectoId, plantillaId: i.plantillaId, tipoEquipo: i.tipoEquipo, plantillaNombre: i.plantillaNombre, fecha: i.fecha, creadoAt: i.creadoAt, correccion: true, motivoRechazo: i.motivoRechazo,
+        area1: Object.assign({ capUnidad: 'BTU/h' }, i.area1, { capacidad: i.area1.capacidad == null ? '' : String(i.area1.capacidad) }), respuestas: resp,
+        area3: Object.assign({}, i.area3, { desgaste: i.area3.desgaste == null ? '' : String(i.area3.desgaste) }), fotos: [], placa: null, fotosPrevias: (i.fotos || []).slice() };
+      if (!plantilla(A.form.plantillaId)) { showMobToast('La plantilla ya no está en el proyecto: avisa al administrador.', 'warning'); A.form = null; return; }
+      A.vista = 'form'; guardarBorrador(A.form); pintar(); window.scrollTo(0, 0);
+    };
+    let tAuto = null;
+    A.cambio = function (ruta, valor, repintar) {
+      const f = A.form; if (!f) return;
+      const p = ruta.split('.'); let o = f; for (let i = 0; i < p.length - 1; i++) o = o[p[i]];
+      o[p[p.length - 1]] = valor;
+      clearTimeout(tAuto); tAuto = setTimeout(() => A.form && guardarBorrador(A.form), 600);
+      if (repintar) { const y = window.scrollY; pintar(); window.scrollTo(0, y); }
+    };
+    A.resp = function (qid, valor) { A.form.respuestas[qid] = valor; A.cambio('id', A.form.id, true); };
+    A.salirForm = function () { if (A.form) guardarBorrador(A.form); A.form = null; A.vista = 'proyecto'; pintar(); window.scrollTo(0, 0); showMobToast('Quedó guardado en "En curso"', 'info'); };
+    A.fotos = async function (input, placa) {
+      const fs = [...(input.files || [])]; input.value = '';
+      const f = A.form; if (!f) return;
+      for (const file of fs) {
+        if (!placa && f.fotos.length + f.fotosPrevias.length >= MAX_FOTOS) { showMobToast('Máximo ' + MAX_FOTOS + ' fotos por equipo', 'warning'); break; }
+        try { const d = await compressImageFile(file, 1280, 0.8); if (placa) f.placa = d; else f.fotos.push(d); } catch (e) { showMobToast('No se pudo leer una foto', 'error'); }
+      }
+      await guardarBorrador(f); const y = window.scrollY; pintar(); window.scrollTo(0, y);
+    };
+    A.quitarFoto = function (i) { if (i === 'placa') A.form.placa = null; else A.form.fotos.splice(i, 1); A.cambio('id', A.form.id, true); };
+    A.quitarPrevias = function () { if (!confirm('¿Quitar las fotos que ya enviaste en este informe?')) return; A.form.fotosPrevias = []; A.cambio('id', A.form.id, true); };
+
+    function vistaForm() {
+      const f = A.form, t = plantilla(f.plantillaId), p = proyecto(f.proyectoId) || {};
+      const inp = (ruta, label, val, extra) => `<label style="display:block;margin-bottom:10px"><span style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:3px">${label}</span>
+        <input value="${esc(val == null ? '' : val)}" oninput="C3AudApp.cambio('${ruta}', this.value)" ${extra || ''} style="width:100%;height:46px;border-radius:12px;border:1px solid #cbd5e1;padding:0 12px;font-size:15px;background:#fff"></label>`;
+      const pill = (on, txt, click, color) => `<button type="button" onclick="${click}" style="padding:10px 12px;border-radius:12px;border:1.5px solid ${on ? (color || '#0070C0') : '#cbd5e1'};background:${on ? (color || '#0070C0') : '#fff'};color:${on ? '#fff' : '#0f172a'};font-weight:700;font-size:14px;text-align:left">${txt}</button>`;
+      const titulo = s => `<p style="font-size:13px;font-weight:800;color:#0070C0;margin:0 0 10px;text-transform:uppercase;letter-spacing:.3px">${s}</p>`;
+      const preg = t.preguntas.map((q, i) => {
+        const v = f.respuestas[q.id];
+        const obl = q.obligatoria !== false ? ' <span style="color:#dc2626">*</span>' : '';
+        let cuerpo = '';
+        if (q.tipo === 'alternativa') cuerpo = `<div style="display:grid;gap:6px">${(q.opciones || []).map(o => pill(v === o.texto, esc(o.texto), `C3AudApp.resp('${esc(q.id)}', ${JSON.stringify(o.texto).replace(/"/g, '&quot;')})`)).join('')}</div>`;
+        else if (q.tipo === 'numerica') {
+          const n = v === '' || v == null ? null : +String(v).replace(',', '.');
+          const fuera = n != null && !isNaN(n) && ((q.min != null && n < q.min) || (q.max != null && n > q.max));
+          cuerpo = `<div style="display:flex;align-items:center;gap:8px"><input inputmode="decimal" data-aud-num="${esc(q.id)}" value="${esc(v || '')}" oninput="C3AudApp.form.respuestas['${esc(q.id)}']=this.value; C3AudApp.cambio('id', C3AudApp.form.id)" onchange="C3AudApp.cambio('id', C3AudApp.form.id, true)" style="flex:1;height:46px;border-radius:12px;border:1px solid ${fuera ? '#dc2626' : '#cbd5e1'};padding:0 12px;font-size:16px">
+            <span style="font-weight:700;color:#334155;min-width:36px">${esc(q.unidad || '')}</span></div>
+            ${q.min != null || q.max != null ? `<p style="font-size:12px;margin:4px 0 0;color:${fuera ? '#dc2626' : '#64748b'}">${fuera ? '⚠ Fuera del rango aceptable' : 'Rango aceptable'}: ${q.min != null ? q.min : '—'} a ${q.max != null ? q.max : '—'} ${esc(q.unidad || '')}</p>` : ''}`;
+        } else cuerpo = `<textarea rows="2" oninput="C3AudApp.form.respuestas['${esc(q.id)}']=this.value; C3AudApp.cambio('id', C3AudApp.form.id)" style="width:100%;border-radius:12px;border:1px solid #cbd5e1;padding:10px;font-size:15px">${esc(v || '')}</textarea>`;
+        return `<div data-aud-q="${esc(q.id)}" style="padding:12px 0;border-top:1px solid #f1f5f9"><p style="font-size:15px;font-weight:700;margin:0 0 8px">${i + 1}. ${esc(q.texto)}${obl}</p>${cuerpo}</div>`;
+      }).join('');
+      const des = claseDesgaste(f.area3.desgaste);
+      const fotosHtml = f.fotos.map((d, i) => `<div style="position:relative"><img src="${d}" alt="Foto ${i + 1}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px"><button type="button" onclick="C3AudApp.quitarFoto(${i})" aria-label="Quitar foto" style="position:absolute;top:4px;right:4px;width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff"><i class="fa-solid fa-xmark"></i></button></div>`).join('');
+      return cab(esc(f.tipoEquipo), esc(p.codigo || '') + ' · ' + esc(p.nombre || ''), 'C3AudApp.salirForm()')
+        + (f.correccion ? tarjeta(`<p style="margin:0;font-size:13px;color:#991b1b"><b>Corrección pedida:</b> ${esc(f.motivoRechazo || '')}</p>`, 'background:#fef2f2;border-color:#fecaca') : '')
+        + tarjeta(titulo('Área 1 · Datos del equipo')
+          + inp('area1.ubicacion', 'Ubicación del equipo (área) <span style="color:#dc2626">*</span>', f.area1.ubicacion, 'id="aud-f-ubicacion" placeholder="Ej: Hall de embarque"')
+          + `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${inp('area1.numero', 'N° de equipo', f.area1.numero, 'id="aud-f-numero"')}${inp('area1.marca', 'Marca', f.area1.marca, 'id="aud-f-marca"')}</div>`
+          + `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${inp('area1.modelo', 'Modelo', f.area1.modelo)}${inp('area1.serie', 'N° de serie', f.area1.serie)}</div>`
+          + `<div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;align-items:end">${inp('area1.capacidad', 'Capacidad', f.area1.capacidad, 'inputmode="decimal" id="aud-f-capacidad"')}
+              <label style="display:block;margin-bottom:10px"><span style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:3px">Unidad</span><select onchange="C3AudApp.cambio('area1.capUnidad', this.value)" style="width:100%;height:46px;border-radius:12px;border:1px solid #cbd5e1;padding:0 8px;font-size:15px;background:#fff">${['BTU/h', 'TR', 'kW', 'm³/h'].map(u => `<option ${f.area1.capUnidad === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label></div>`
+          + `<p style="font-size:12px;font-weight:700;color:#475569;margin:2px 0 6px">Foto de la placa (opcional)</p>
+            ${f.placa ? `<div style="position:relative;width:50%"><img src="${f.placa}" alt="Placa" style="width:100%;border-radius:10px"><button type="button" onclick="C3AudApp.quitarFoto('placa')" aria-label="Quitar placa" style="position:absolute;top:4px;right:4px;width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff"><i class="fa-solid fa-xmark"></i></button></div>`
+              : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><input type="file" accept="image/*" capture="environment" id="aud-placa-cam" onchange="C3AudApp.fotos(this, true)" style="display:none"><input type="file" accept="image/*" id="aud-placa-gal" onchange="C3AudApp.fotos(this, true)" style="display:none">
+                ${btnS('<i class="fa-solid fa-camera"></i> Cámara', "document.getElementById('aud-placa-cam').click()")}${btnS('<i class="fa-solid fa-image"></i> Galería', "document.getElementById('aud-placa-gal').click()")}</div>`}`)
+        + tarjeta(titulo('Área 2 · ' + esc(t.nombre)) + preg)
+        + tarjeta(titulo('Área 3 · Evaluación')
+          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Estado general <span style="color:#dc2626">*</span></p><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px">${pill(f.area3.estado === 'Operativo', '<i class="fa-solid fa-circle-check"></i> Operativo', "C3AudApp.cambio('area3.estado','Operativo',true)", '#16a34a')}${pill(f.area3.estado === 'Inoperativo', '<i class="fa-solid fa-circle-xmark"></i> Inoperativo', "C3AudApp.cambio('area3.estado','Inoperativo',true)", '#dc2626')}</div>`
+          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Desgaste estimado (%) <span style="color:#dc2626">*</span></p>
+            <div style="display:flex;align-items:center;gap:10px"><input type="range" min="0" max="100" step="5" value="${f.area3.desgaste === '' ? 0 : esc(f.area3.desgaste)}" oninput="document.getElementById('aud-f-desgaste').value=this.value; C3AudApp.cambio('area3.desgaste', this.value)" onchange="C3AudApp.cambio('area3.desgaste', this.value, true)" style="flex:1">
+            <input id="aud-f-desgaste" inputmode="numeric" value="${esc(f.area3.desgaste)}" oninput="C3AudApp.cambio('area3.desgaste', this.value)" onchange="C3AudApp.cambio('area3.desgaste', this.value, true)" style="width:70px;height:44px;border-radius:12px;border:1px solid #cbd5e1;text-align:center;font-size:16px;font-weight:700"></div>
+            <p id="aud-f-clase" style="font-size:13px;font-weight:800;margin:4px 0 12px;color:${des[1]}">${f.area3.desgaste === '' ? 'Mueve la barra o escribe el %' : esc(des[0])}</p>`
+          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Vida útil estimada</p><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px">${VIDA.map(v => pill(f.area3.vidaUtil === v, esc(v), `C3AudApp.cambio('area3.vidaUtil', ${JSON.stringify(v).replace(/"/g, '&quot;')}, true)`)).join('')}</div>`
+          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">¿Requiere trabajo correctivo?</p><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">${pill(f.area3.correctivo === true, 'Sí', "C3AudApp.cambio('area3.correctivo', true, true)", '#ea580c')}${pill(f.area3.correctivo === false, 'No', "C3AudApp.cambio('area3.correctivo', false, true)")}</div>`
+          + (f.area3.correctivo ? `<textarea rows="3" placeholder="Detalle de componentes y trabajos (ej: cambio de bomba de condensado)" oninput="C3AudApp.cambio('area3.correctivoDetalle', this.value)" style="width:100%;border-radius:12px;border:1px solid #cbd5e1;padding:10px;font-size:15px;margin-bottom:12px">${esc(f.area3.correctivoDetalle)}</textarea>` : '')
+          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Observaciones / diagnóstico</p><textarea id="aud-f-obs" rows="4" oninput="C3AudApp.cambio('area3.observaciones', this.value)" style="width:100%;border-radius:12px;border:1px solid #cbd5e1;padding:10px;font-size:15px">${esc(f.area3.observaciones)}</textarea>`)
+        + tarjeta(titulo('Fotos del equipo (' + (f.fotos.length + f.fotosPrevias.length) + '/' + MAX_FOTOS + ') <span style="color:#dc2626">*</span>')
+          + (f.fotosPrevias.length ? `<div style="padding:8px;border-radius:10px;background:#f1f5f9;font-size:13px;margin-bottom:8px">${f.fotosPrevias.length} foto(s) ya enviadas: se mantienen. <button type="button" onclick="C3AudApp.quitarPrevias()" style="color:#dc2626;font-weight:700;text-decoration:underline">Quitarlas</button></div>` : '')
+          + (fotosHtml ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px">${fotosHtml}</div>` : '')
+          + `<input type="file" accept="image/*" capture="environment" id="aud-foto-cam" onchange="C3AudApp.fotos(this)" style="display:none"><input type="file" accept="image/*" multiple id="aud-foto-gal" onchange="C3AudApp.fotos(this)" style="display:none">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${btnS('<i class="fa-solid fa-camera"></i> Cámara', "document.getElementById('aud-foto-cam').click()", 'aud-btn-cam')}${btnS('<i class="fa-solid fa-image"></i> Galería', "document.getElementById('aud-foto-gal').click()", 'aud-btn-gal')}</div>`)
+        + `<div id="aud-f-errores"></div>`
+        + btnP('<i class="fa-solid fa-paper-plane"></i> ' + (f.correccion ? 'Enviar corrección' : 'Enviar informe'), 'C3AudApp.enviar()', 'aud-enviar')
+        + `<button type="button" onclick="C3AudApp.salirForm()" style="width:100%;height:44px;margin-top:8px;border-radius:12px;border:1px solid #cbd5e1;background:#fff;font-weight:700;color:#334155">Guardar y seguir después</button>`;
+    }
+    A.validar = function (f) {
+      const t = plantilla(f.plantillaId), e = [];
+      if (!String(f.area1.ubicacion || '').trim()) e.push('Ubicación del equipo');
+      t.preguntas.forEach((q, i) => { const v = f.respuestas[q.id]; if (q.obligatoria !== false && (v == null || String(v).trim() === '' || (q.tipo === 'numerica' && isNaN(+String(v).replace(',', '.'))))) e.push((i + 1) + '. ' + q.texto); });
+      if (!f.area3.estado) e.push('Estado general');
+      const d = String(f.area3.desgaste).trim(); if (d === '' || isNaN(+d) || +d < 0 || +d > 100) e.push('Desgaste estimado (0 a 100)');
+      if (f.area3.correctivo === true && !String(f.area3.correctivoDetalle || '').trim()) e.push('Detalle del trabajo correctivo');
+      if (!f.fotos.length && !f.fotosPrevias.length) e.push('Al menos 1 foto del equipo');
+      return e;
+    };
+    A.enviar = async function () {
+      const f = A.form; if (!f) return;
+      const e = A.validar(f);
+      const box = $('aud-f-errores');
+      if (e.length) { if (box) { box.innerHTML = tarjeta(`<p style="margin:0 0 4px;font-weight:800;color:#991b1b">Falta completar:</p><ul style="margin:0;padding-left:18px;color:#991b1b;font-size:14px">${e.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`, 'border-color:#fecaca;background:#fef2f2'); box.scrollIntoView({ block: 'center' }); } return; }
+      const t = plantilla(f.plantillaId);
+      const record = { id: f.id, uid: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), proyectoId: f.proyectoId, plantillaId: f.plantillaId, tipoEquipo: f.tipoEquipo, fecha: f.fecha, creadoAt: f.creadoAt,
+        area1: f.area1, area3: Object.assign({}, f.area3, { desgaste: +f.area3.desgaste }),
+        respuestas: t.preguntas.map(q => ({ qid: q.id, valor: f.respuestas[q.id] == null ? null : (q.tipo === 'numerica' ? String(f.respuestas[q.id]).replace(',', '.') : f.respuestas[q.id]) })) };
+      const fotos = f.fotosPrevias.map(x => ({ fileId: x.fileId, placa: !!x.placa })).concat(f.placa ? [{ dataUrl: f.placa, placa: true }] : []).concat(f.fotos.map(d => ({ dataUrl: d })));
+      A.cola = A.cola.filter(x => x.record.id !== f.id).concat([{ owner: yo(), record, fotos, estado: 'Pendiente', error: '', creado: new Date().toISOString() }]);
+      await guardarCola(); await borrarBorrador(f.id);
+      A.form = null; A.vista = 'proyecto'; pintar(); A.pintarInicio(); window.scrollTo(0, 0);
+      showMobToast(enLinea() ? 'Enviando informe…' : 'Guardado: se enviará al tener señal', 'info');
+      A.procesarCola();
+    };
+
+    /* ---------- arranque ---------- */
+    A.iniciar = async function () { await cargarLocal(); A.pintarInicio(); if (enLinea()) { if (await A.refrescar(true)) A.pintarInicio(); A.procesarCola(); } };
+    const _home = window.refreshHomeBadgesAndCounts;
+    let ultimo = 0;
+    window.refreshHomeBadgesAndCounts = function () {
+      const r = _home.apply(this, arguments);
+      A.pintarInicio();
+      if (enLinea() && Date.now() - ultimo > 120000) { ultimo = Date.now(); A.refrescar(true).then(ok => { if (ok) A.pintarInicio(); A.procesarCola(); }); }
+      return r;
+    };
+    try { refreshHomeBadgesAndCounts = window.refreshHomeBadgesAndCounts; } catch (e) {}
+    window.addEventListener('online', () => setTimeout(() => A.procesarCola(), 1500));
+    cargarLocal().then(() => A.pintarInicio());
+  })();
+</script>
 </body>
 </html>
