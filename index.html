@@ -32,6 +32,7 @@
   </script>
   <script src="config.js"></script>
   <script src="html5-qrcode.min.js" defer></script>
+  <script src="jsQR.min.js" defer></script>
   <script src="jspdf.umd.min.js" defer></script>
   <script src="jspdf.plugin.autotable.min.js" defer></script>
   <style>
@@ -2096,12 +2097,82 @@
       showMobToast('Informe descartado', 'info');
     }
 
+    /* Lector QR (Act. 45). Antes la lectura se hacía sobre una imagen achicada al tamaño de la
+     * vista previa (~320×180 px), por eso había que acercar mucho el teléfono. Ahora:
+     *  - se lee la imagen de la cámara en resolución alta (hasta 1280 px) y en todo el cuadro;
+     *  - solo busca QR;
+     *  - usa el lector propio del teléfono (BarcodeDetector) si existe; si no, jsQR;
+     *  - pide enfoque continuo; si la cámara no acepta esas opciones, se abre con las básicas.
+     * Mantiene la misma forma de uso (start / stop / clear) que el lector anterior. */
+    function c3NuevoLectorQR(idCont) {
+      let stream = null, video = null, activo = false, timer = null, detector = null, canvas = null, ctx = null;
+      const cont = () => document.getElementById(idCont);
+      async function abrirCamara() {
+        const pedir = c => navigator.mediaDevices.getUserMedia({ audio: false, video: c });
+        try { return await pedir({ facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, advanced: [{ focusMode: 'continuous' }] }); }
+        catch (e) { if (/NotAllowed|Permission|denied|Security/i.test(String(e && (e.name || e.message)))) throw e; return await pedir({ facingMode: 'environment' }); }
+      }
+      async function prepararDetector() {
+        try {
+          if ('BarcodeDetector' in window) {
+            const f = BarcodeDetector.getSupportedFormats ? await BarcodeDetector.getSupportedFormats() : ['qr_code'];
+            if (f.indexOf('qr_code') !== -1) detector = new BarcodeDetector({ formats: ['qr_code'] });
+          }
+        } catch (e) { detector = null; }
+      }
+      async function leerCuadro() {
+        if (!video || video.readyState < 2 || !video.videoWidth) return null;
+        if (detector) {
+          try { const r = await detector.detect(video); if (r && r.length && r[0].rawValue) return r[0].rawValue; } catch (e) { detector = null; }
+          if (detector) return null;
+        }
+        if (typeof jsQR !== 'function') return null;
+        const esc = Math.min(1, 1280 / video.videoWidth), w = Math.round(video.videoWidth * esc), h = Math.round(video.videoHeight * esc);
+        if (!canvas) { canvas = document.createElement('canvas'); ctx = canvas.getContext('2d', { willReadFrequently: true }); }
+        if (canvas.width !== w) { canvas.width = w; canvas.height = h; }
+        ctx.drawImage(video, 0, 0, w, h);
+        const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+        return r && r.data ? r.data : null;
+      }
+      function apagar() {
+        activo = false; clearTimeout(timer);
+        try { (stream && stream.getTracks() || []).forEach(t => t.stop()); } catch (e) {}
+        stream = null; if (video) { try { video.srcObject = null; } catch (e) {} }
+      }
+      return {
+        async start(_cam, _cfg, alLeer) {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Cámara no disponible');
+          const c = cont(); if (!c) throw new Error('Sin contenedor');
+          stream = await abrirCamara();
+          await prepararDetector();
+          c.innerHTML = '<div style="position:relative;border-radius:14px;overflow:hidden;background:#000"><video playsinline muted autoplay style="width:100%;display:block;max-height:60vh;object-fit:cover"></video>'
+            + '<div style="position:absolute;inset:12%;border:3px solid rgba(255,255,255,.85);border-radius:14px;box-shadow:0 0 0 9999px rgba(0,0,0,.18);pointer-events:none"></div></div>';
+          video = c.querySelector('video'); video.srcObject = stream;
+          try { await video.play(); } catch (e) {}
+          activo = true;
+          const ciclo = async () => {
+            if (!activo) return;
+            let txt = null; try { txt = await leerCuadro(); } catch (e) {}
+            if (!activo) return;
+            if (txt) { activo = false; apagar(); try { alLeer(txt); } catch (e) {} return; } // se apaga la cámara apenas lee
+            timer = setTimeout(ciclo, detector ? 60 : 30);
+          };
+          ciclo();
+        },
+        async stop() { apagar(); },
+        encendida: () => !!(stream && stream.getTracks().some(t => t.readyState === 'live')),
+        clear() { const c = cont(); if (c) c.innerHTML = ''; video = null; },
+        modo: () => (detector ? 'nativo' : 'jsQR')
+      };
+    }
+    async function c3IniciarLectorQR(lector, alLeer) { await lector.start(null, null, alLeer); }
+
     async function toggleCameraQRScanner() {
       if (isScannerRunning) {
         await stopCameraQRScanner();
         return;
       }
-      if (typeof Html5Qrcode === 'undefined') {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         showMobToast('El lector QR no está disponible. Ingresa el código manualmente.', 'warning');
         return;
       }
@@ -2110,19 +2181,17 @@
       document.getElementById('btn-camera-label').innerText = 'Iniciando…';
 
       try {
-        html5QrScanner = new Html5Qrcode('qr-reader');
-        await html5QrScanner.start(
-          { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 220, height: 220 } },
-          decodedText => {
-            const cleanCode = decodedText.trim().toUpperCase();
-            if (navigator.vibrate) navigator.vibrate(120);
-            document.getElementById('input-qr-code').value = cleanCode;
-            onManualCodeTyped(cleanCode, true);
-            stopCameraQRScanner();
-          },
-          () => {}
-        );
+        html5QrScanner = c3NuevoLectorQR('qr-reader');
+        let leido = false;
+        await c3IniciarLectorQR(html5QrScanner, decodedText => {
+          if (leido) return; leido = true;
+          const cleanCode = decodedText.trim().toUpperCase();
+          if (navigator.vibrate) navigator.vibrate(120);
+          document.getElementById('input-qr-code').value = cleanCode;
+          onManualCodeTyped(cleanCode, true);
+          stopCameraQRScanner();
+        });
+        if (leido) { try { html5QrScanner.clear(); } catch (e) {} return; } // ya leyó mientras abría la cámara
         isScannerRunning = true;
         document.getElementById('btn-camera-label').innerText = 'Cámara activa';
       } catch (err) {
@@ -3075,12 +3144,12 @@
     function esInformeMio(c) { return !c.technician || c.technician === appState.currentUser?.nombre; }
 
     async function abrirEscanerHistorial() {
-      if (typeof Html5Qrcode === 'undefined') { showMobToast('El lector QR no está disponible. Escribe el código del equipo en el buscador.', 'warning'); return; }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { showMobToast('El lector QR no está disponible. Escribe el código del equipo en el buscador.', 'warning'); return; }
       const modal = document.getElementById('hist-scan-modal');
       modal.classList.remove('hidden'); modal.style.display = 'flex';
       try {
-        histScanner = new Html5Qrcode('hist-qr-reader');
-        await histScanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 220, height: 220 } }, texto => {
+        histScanner = c3NuevoLectorQR('hist-qr-reader');
+        await c3IniciarLectorQR(histScanner, texto => {
           const code = String(texto || '').trim().toUpperCase();
           if (navigator.vibrate) navigator.vibrate(120);
           cerrarEscanerHistorial();
@@ -3697,11 +3766,16 @@
       const abrir = () => {
         placaNuevas = [null, null];
         placaModal(cabeceraPlaca(tiene ? 'Actualizar placa' : 'Fotos de la placa', code) + `
-          <p style="font-size:13px;color:#475569;margin:0 0 10px">Saca la foto de frente y con buena luz, que se lean los datos. Mínimo 1, máximo 2.</p>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[0, 1].map(i => `<label style="display:block;cursor:pointer">
+          <p style="font-size:13px;color:#475569;margin:0 0 10px">Saca la foto de frente y con buena luz, que se lean los datos, o elígela de la galería. Mínimo 1, máximo 2.</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[0, 1].map(i => `<div style="display:block">
             <input type="file" accept="image/*" capture="environment" id="placa-in-${i}" onchange="placaFotoElegida(${i}, this)" style="display:none">
-            <div id="placa-slot-${i}" style="aspect-ratio:4/3;border-radius:12px;border:2px dashed ${i === 0 ? '#0070C0' : '#cbd5e1'};display:flex;flex-direction:column;align-items:center;justify-content:center;color:${i === 0 ? '#0070C0' : '#64748b'};font-size:13px;font-weight:700;overflow:hidden">
-            <i class="fa-solid fa-camera" style="font-size:22px"></i>Foto ${i + 1}${i === 0 ? ' *' : ' (opcional)'}</div></label>`).join('')}</div>
+            <input type="file" accept="image/*" id="placa-gal-${i}" onchange="placaFotoElegida(${i}, this)" style="display:none">
+            <div id="placa-slot-${i}" onclick="document.getElementById('placa-in-${i}').click()" role="button" tabindex="0" style="aspect-ratio:4/3;border-radius:12px;border:2px dashed ${i === 0 ? '#0070C0' : '#cbd5e1'};display:flex;flex-direction:column;align-items:center;justify-content:center;color:${i === 0 ? '#0070C0' : '#64748b'};font-size:13px;font-weight:700;overflow:hidden">
+            <i class="fa-solid fa-camera" style="font-size:22px"></i>Foto ${i + 1}${i === 0 ? ' *' : ' (opcional)'}</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:4px">
+              <button type="button" id="placa-btn-cam-${i}" onclick="document.getElementById('placa-in-${i}').click()" style="height:36px;border-radius:10px;background:#E6F4FC;color:#002060;font-weight:700;font-size:12px;border:1px solid #BFE6FA"><i class="fa-solid fa-camera"></i> Cámara</button>
+              <button type="button" id="placa-btn-gal-${i}" onclick="document.getElementById('placa-gal-${i}').click()" style="height:36px;border-radius:10px;background:#F1F5F9;color:#334155;font-weight:700;font-size:12px;border:1px solid #CBD5E1"><i class="fa-solid fa-image"></i> Galería</button>
+            </div></div>`).join('')}</div>
           <p id="placa-err" style="display:none;color:#dc2626;font-weight:700;font-size:13px;margin-top:8px">Agrega al menos 1 foto de la placa</p>
           <button type="button" onclick="guardarPlaca('${esc(code)}')" style="width:100%;height:48px;margin-top:12px;border-radius:12px;background:#0070C0;color:#fff;font-weight:700;font-size:15px"><i class="fa-solid fa-floppy-disk"></i> Guardar placa</button>`);
       };

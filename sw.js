@@ -2,7 +2,7 @@
  * Guarda la app completa en el teléfono para que abra sin señal.
  * Al publicar cambios, sube el número de CACHE_VERSION para que los teléfonos se actualicen.
  */
-const CACHE_VERSION = 'c3-terreno-v30';
+const CACHE_VERSION = 'c3-terreno-v31';
 const PRECACHE = [
     './',
     './apple-touch-icon.png',
@@ -28,6 +28,7 @@ const PRECACHE = [
     './jetbrains-mono-latin-400-normal.woff2',
     './jetbrains-mono-latin-500-normal.woff2',
     './html5-qrcode.min.js',
+    './jsQR.min.js',
     './jspdf.plugin.autotable.min.js',
     './jspdf.umd.min.js',
 ];
