@@ -3960,6 +3960,311 @@
     }
   </script>
 <script>
+/* =============================================================================
+ * C3 Croquis — editor simple de planta para auditorías (Act. 47).
+ * Se usa igual en la plataforma y en la APP. Dibuja en SVG sobre una cuadrícula:
+ * muros, recintos, textos, equipos de clima (N° libre) y sus difusores, retornos,
+ * termostatos, extractores e inyectores, unidos al equipo con una línea de su color.
+ * Datos: { nombre, ancho, alto, elementos: [...], fondo: { fileId, w, h } }
+ * ============================================================================= */
+(function () {
+  if (window.C3Croquis) return;
+  const NS = 'http://www.w3.org/2000/svg';
+  const GRID = 20;
+  const COLORES = ['#0070C0', '#D85A30', '#1D9E75', '#7F77DD', '#BA7517', '#D4537E', '#185FA5', '#5E5E5E'];
+  const TERMINALES = ['difusor', 'retorno', 'termostato', 'extractor', 'inyector'];
+  const NOMBRES = { muro: 'Muro', recinto: 'Recinto', texto: 'Texto', equipo: 'Equipo', difusor: 'Difusor', retorno: 'Retorno', termostato: 'Termostato', extractor: 'Extractor', inyector: 'Inyector' };
+  const HERR = [
+    ['mover', 'fa-hand-pointer', 'Mover'], ['muro', 'fa-minus', 'Muro'], ['recinto', 'fa-vector-square', 'Recinto'], ['texto', 'fa-font', 'Texto'],
+    ['equipo', 'fa-snowflake', 'Equipo'], ['difusor', 'fa-square', 'Difusor'], ['retorno', 'fa-border-all', 'Retorno'], ['termostato', 'fa-temperature-half', 'Termostato'],
+    ['extractor', 'fa-fan', 'Extractor'], ['inyector', 'fa-wind', 'Inyector'], ['borrar', 'fa-eraser', 'Borrar']
+  ];
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const snap = v => Math.round(v / GRID) * GRID;
+
+  function dibujarElementos(d, sel, conLeyenda) {
+    const eqs = {}; d.elementos.filter(e => e.t === 'equipo').forEach(e => { eqs[e.id] = e; });
+    let lineas = '', cuerpo = '';
+    d.elementos.forEach(e => {
+      const s = sel === e.id;
+      const hl = s ? ' stroke-dasharray="10 6"' : '';
+      if (e.t === 'muro') cuerpo += `<g data-id="${e.id}"><line x1="${e.x1}" y1="${e.y1}" x2="${e.x2}" y2="${e.y2}" stroke="${s ? '#F59E0B' : '#1E293B'}" stroke-width="9" stroke-linecap="round"/><line x1="${e.x1}" y1="${e.y1}" x2="${e.x2}" y2="${e.y2}" stroke="transparent" stroke-width="30"/></g>`;
+      else if (e.t === 'recinto') {
+        const x = Math.min(e.x, e.x + e.w), y = Math.min(e.y, e.y + e.h), w = Math.abs(e.w), h = Math.abs(e.h);
+        cuerpo += `<g data-id="${e.id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgba(0,112,192,0.05)" stroke="${s ? '#F59E0B' : '#475569'}" stroke-width="5"${hl}/>${e.nombre ? `<text x="${x + 12}" y="${y + 34}" font-size="26" font-family="Arial" font-weight="bold" fill="#334155">${esc(e.nombre)}</text>` : ''}</g>`;
+      } else if (e.t === 'texto') cuerpo += `<g data-id="${e.id}"><text x="${e.x}" y="${e.y}" font-size="${e.tam || 28}" font-family="Arial" fill="${s ? '#B45309' : '#0F172A'}">${esc(e.txt || 'Texto')}</text></g>`;
+      else if (e.t === 'equipo') {
+        const c = e.color || COLORES[0];
+        cuerpo += `<g data-id="${e.id}"><rect x="${e.x - 40}" y="${e.y - 26}" width="80" height="52" rx="6" fill="${c}" stroke="${s ? '#F59E0B' : '#fff'}" stroke-width="${s ? 6 : 3}"/><text x="${e.x}" y="${e.y + 9}" text-anchor="middle" font-size="26" font-family="Arial" font-weight="bold" fill="#fff">${esc(e.num || '?')}</text></g>`;
+      } else {
+        const q = eqs[e.eq], c = q ? (q.color || COLORES[0]) : '#475569';
+        if (q) lineas += `<line x1="${q.x}" y1="${q.y}" x2="${e.x}" y2="${e.y}" stroke="${c}" stroke-width="3" stroke-dasharray="10 7" opacity="0.85"/>`;
+        let f = '';
+        if (e.t === 'difusor') f = `<rect x="${e.x - 17}" y="${e.y - 17}" width="34" height="34" fill="${c}"/><path d="M${e.x - 17} ${e.y - 17}L${e.x + 17} ${e.y + 17}M${e.x + 17} ${e.y - 17}L${e.x - 17} ${e.y + 17}" stroke="#fff" stroke-width="3"/>`;
+        else if (e.t === 'retorno') f = `<rect x="${e.x - 17}" y="${e.y - 17}" width="34" height="34" fill="#fff" stroke="${c}" stroke-width="5"/><path d="M${e.x - 9} ${e.y - 17}V${e.y + 17}M${e.x} ${e.y - 17}V${e.y + 17}M${e.x + 9} ${e.y - 17}V${e.y + 17}" stroke="${c}" stroke-width="2.5"/>`;
+        else if (e.t === 'termostato') f = `<circle cx="${e.x}" cy="${e.y}" r="18" fill="${c}"/><text x="${e.x}" y="${e.y + 8}" text-anchor="middle" font-size="22" font-family="Arial" font-weight="bold" fill="#fff">T</text>`;
+        else f = `<circle cx="${e.x}" cy="${e.y}" r="22" fill="#fff" stroke="${c}" stroke-width="5"/><text x="${e.x}" y="${e.y + 8}" text-anchor="middle" font-size="22" font-family="Arial" font-weight="bold" fill="${c}">${e.t === 'extractor' ? 'E' : 'I'}</text>`;
+        cuerpo += `<g data-id="${e.id}">${s ? `<circle cx="${e.x}" cy="${e.y}" r="30" fill="none" stroke="#F59E0B" stroke-width="4" stroke-dasharray="8 5"/>` : ''}${f}<circle cx="${e.x}" cy="${e.y}" r="30" fill="transparent"/></g>`;
+      }
+    });
+    let ley = '';
+    if (conLeyenda) {
+      const lista = d.elementos.filter(e => e.t === 'equipo');
+      const filas = [['difusor', 'Difusor de inyección'], ['retorno', 'Rejilla de retorno'], ['termostato', 'Termostato'], ['extractor', 'Extractor'], ['inyector', 'Inyector']].filter(([t]) => d.elementos.some(e => e.t === t));
+      const alto = 44 + (filas.length + Math.ceil(lista.length / 3)) * 36;
+      const x0 = d.ancho - 440, y0 = d.alto - alto - 16;
+      ley = `<g><rect x="${x0}" y="${y0}" width="424" height="${alto}" rx="8" fill="#fff" stroke="#94A3B8" stroke-width="2"/><text x="${x0 + 16}" y="${y0 + 30}" font-size="22" font-family="Arial" font-weight="bold" fill="#002060">Simbología</text>`
+        + filas.map(([t, n], k) => { const y = y0 + 64 + k * 36, x = x0 + 32; const ic = t === 'difusor' ? `<rect x="${x - 12}" y="${y - 12}" width="24" height="24" fill="#475569"/>` : t === 'retorno' ? `<rect x="${x - 12}" y="${y - 12}" width="24" height="24" fill="#fff" stroke="#475569" stroke-width="4"/>` : t === 'termostato' ? `<circle cx="${x}" cy="${y}" r="12" fill="#475569"/>` : `<circle cx="${x}" cy="${y}" r="13" fill="#fff" stroke="#475569" stroke-width="4"/><text x="${x}" y="${y + 6}" text-anchor="middle" font-size="15" font-family="Arial" font-weight="bold" fill="#475569">${t === 'extractor' ? 'E' : 'I'}</text>`; return ic + `<text x="${x + 26}" y="${y + 7}" font-size="19" font-family="Arial" fill="#334155">${n}</text>`; }).join('')
+        + lista.map((q, k) => { const y = y0 + 64 + (filas.length + Math.floor(k / 3)) * 36, x = x0 + 20 + (k % 3) * 134; return `<rect x="${x}" y="${y - 13}" width="34" height="26" rx="4" fill="${q.color}"/><text x="${x + 42}" y="${y + 7}" font-size="18" font-family="Arial" fill="#334155">Eq. ${esc(q.num)}</text>`; }).join('') + '</g>';
+    }
+    return lineas + cuerpo + ley;
+  }
+
+  function montar(cont, datos, op) {
+    op = op || {};
+    const d = JSON.parse(JSON.stringify(datos || {}));
+    d.ancho = d.ancho || 2000; d.alto = d.alto || 1400; d.elementos = d.elementos || [];
+    let fondo = op.fondoDataUrl || null;
+    const uidS = uid();
+    const st = { herr: 'mover', sel: null, eqActivo: null, deshacer: [], view: { x: -40, y: -40, w: d.ancho + 80 }, punteros: new Map(), arrastre: null, prev: null };
+    const ro = !!op.soloLectura;
+    cont.innerHTML = `<div class="c3cq" style="display:flex;flex-direction:column;gap:6px;user-select:none;-webkit-user-select:none">
+      ${ro ? '' : `<div data-cq="barra" style="display:flex;gap:4px;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch">${HERR.map(([k, ic, n]) => `<button type="button" data-herr="${k}" title="${n}" style="flex:0 0 auto;min-width:${op.compacto ? 58 : 66}px;height:52px;border-radius:10px;border:1.5px solid #CBD5E1;background:#fff;color:#002060;font-size:11px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer"><i class="fa-solid ${ic}" style="font-size:16px"></i>${n}</button>`).join('')}</div>`}
+      <div data-cq="props" style="min-height:${ro ? 0 : 40}px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px"></div>
+      <div data-cq="escena" style="position:relative;border:1px solid #CBD5E1;border-radius:10px;overflow:hidden;background:#fff;height:${op.alto || '62vh'};touch-action:none">
+        <svg data-cq="svg" xmlns="${NS}" style="width:100%;height:100%;display:block;touch-action:none"></svg>
+        <div style="position:absolute;right:8px;bottom:8px;display:flex;flex-direction:column;gap:6px">
+          ${['+', '−', '⤢'].map((t, k) => `<button type="button" data-zoom="${k}" aria-label="${['Acercar', 'Alejar', 'Ver todo'][k]}" style="width:42px;height:42px;border-radius:10px;border:1px solid #CBD5E1;background:#fff;color:#002060;font-size:20px;font-weight:700;cursor:pointer">${t}</button>`).join('')}
+          ${ro ? '' : `<button type="button" data-cq="undo" aria-label="Deshacer" style="width:42px;height:42px;border-radius:10px;border:1px solid #CBD5E1;background:#fff;color:#002060;font-size:16px;cursor:pointer"><i class="fa-solid fa-rotate-left"></i></button>`}
+        </div>
+      </div></div>`;
+    const svg = cont.querySelector('[data-cq="svg"]'), props = cont.querySelector('[data-cq="props"]');
+    const escena = cont.querySelector('[data-cq="escena"]');
+    function vb() { const r = escena.getBoundingClientRect(); const h = st.view.w * (r.height / Math.max(1, r.width)); return { x: st.view.x, y: st.view.y, w: st.view.w, h }; }
+    function aMundo(ev) { const r = svg.getBoundingClientRect(), v = vb(); return { x: v.x + (ev.clientX - r.left) / r.width * v.w, y: v.y + (ev.clientY - r.top) / r.height * v.h }; }
+    function pintar() {
+      const v = vb();
+      svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
+      const pre = st.prev ? (st.prev.t === 'muro' ? `<line x1="${st.prev.x1}" y1="${st.prev.y1}" x2="${st.prev.x2}" y2="${st.prev.y2}" stroke="#0070C0" stroke-width="9" stroke-linecap="round" opacity="0.6"/>`
+        : `<rect x="${Math.min(st.prev.x, st.prev.x + st.prev.w)}" y="${Math.min(st.prev.y, st.prev.y + st.prev.h)}" width="${Math.abs(st.prev.w)}" height="${Math.abs(st.prev.h)}" fill="rgba(0,112,192,0.08)" stroke="#0070C0" stroke-width="4" stroke-dasharray="10 6"/>`) : '';
+      svg.innerHTML = `<defs><pattern id="cqg${uidS}" width="${GRID}" height="${GRID}" patternUnits="userSpaceOnUse"><path d="M${GRID} 0H0V${GRID}" fill="none" stroke="#E2E8F0" stroke-width="1"/></pattern><pattern id="cqG${uidS}" width="${GRID * 5}" height="${GRID * 5}" patternUnits="userSpaceOnUse"><rect width="${GRID * 5}" height="${GRID * 5}" fill="url(#cqg${uidS})"/><path d="M${GRID * 5} 0H0V${GRID * 5}" fill="none" stroke="#CBD5E1" stroke-width="1.5"/></pattern></defs>
+        <rect x="0" y="0" width="${d.ancho}" height="${d.alto}" fill="#fff"/>
+        ${fondo ? `<image href="${fondo}" x="0" y="0" width="${d.ancho}" height="${d.alto}" preserveAspectRatio="none" opacity="0.75"/>` : ''}
+        <rect x="0" y="0" width="${d.ancho}" height="${d.alto}" fill="url(#cqG${uidS})" opacity="${fondo ? 0.45 : 1}" stroke="#94A3B8" stroke-width="2"/>
+        ${dibujarElementos(d, st.sel, false)}${pre}`;
+      cont.querySelectorAll('[data-herr]').forEach(b => { const on = b.dataset.herr === st.herr; b.style.background = on ? '#002060' : '#fff'; b.style.color = on ? '#fff' : '#002060'; b.style.borderColor = on ? '#002060' : '#CBD5E1'; b.setAttribute('aria-pressed', on); });
+      if (!pintarPropsOff) pintarProps();
+    }
+    function cambio() { if (op.alCambiar) op.alCambiar(obtener()); }
+    function guardarDeshacer() { st.deshacer.push(JSON.stringify(d.elementos)); if (st.deshacer.length > 60) st.deshacer.shift(); }
+    const buscar = id => d.elementos.find(e => e.id === id);
+    const equipos = () => d.elementos.filter(e => e.t === 'equipo');
+    function pintarProps() {
+      if (ro) { props.innerHTML = ''; return; }
+      const e = buscar(st.sel);
+      const inp = (campo, val, ph, w) => `<input data-prop="${campo}" value="${esc(val || '')}" placeholder="${ph}" style="height:38px;border-radius:8px;border:1px solid #CBD5E1;padding:0 10px;font-size:14px;width:${w || 180}px">`;
+      if (!e) {
+        const ayuda = { mover: 'Toca un elemento para seleccionarlo y arrástralo. Arrastra el fondo para desplazarte.', muro: 'Arrastra para dibujar un muro.', recinto: 'Arrastra para dibujar un recinto y luego escribe su nombre.', texto: 'Toca donde quieras poner un texto.', equipo: 'Toca para ubicar un equipo. Luego escribe su N°.', borrar: 'Toca el elemento que quieres borrar.' }[st.herr]
+          || ('Toca para ubicar un ' + NOMBRES[st.herr].toLowerCase() + (equipos().length ? ' del equipo ' + esc((buscar(st.eqActivo) || {}).num || '') : ' (primero agrega un equipo para asociarlo)') + '.');
+        props.innerHTML = `<span style="color:#64748B">${ayuda}</span>`; return;
+      }
+      let h = `<b style="color:#002060">${NOMBRES[e.t]}</b>`;
+      if (e.t === 'recinto') h += inp('nombre', e.nombre, 'Nombre del recinto');
+      if (e.t === 'texto') h += inp('txt', e.txt, 'Texto', 220) + `<select data-prop="tam" style="height:38px;border-radius:8px;border:1px solid #CBD5E1">${[20, 28, 40, 56].map(t => `<option value="${t}" ${+e.tam === t ? 'selected' : ''}>${t === 20 ? 'Chico' : t === 28 ? 'Normal' : t === 40 ? 'Grande' : 'Muy grande'}</option>`).join('')}</select>`;
+      if (e.t === 'equipo') h += `<span>N°</span>` + inp('num', e.num, 'N° equipo', 90) + COLORES.map(c => `<button type="button" data-color="${c}" aria-label="Color" style="width:28px;height:28px;border-radius:50%;background:${c};border:3px solid ${e.color === c ? '#F59E0B' : '#fff'};box-shadow:0 0 0 1px #CBD5E1;cursor:pointer"></button>`).join('');
+      if (TERMINALES.includes(e.t)) h += `<span>Equipo</span><select data-prop="eq" style="height:38px;border-radius:8px;border:1px solid #CBD5E1;min-width:110px"><option value="">— Ninguno —</option>${equipos().map(q => `<option value="${q.id}" ${e.eq === q.id ? 'selected' : ''}>Eq. ${esc(q.num)}</option>`).join('')}</select>`;
+      h += `<button type="button" data-cq="del" style="height:38px;padding:0 12px;border-radius:8px;border:1px solid #FECACA;background:#fff;color:#DC2626;font-weight:700;cursor:pointer"><i class="fa-solid fa-trash"></i> Quitar</button>`;
+      props.innerHTML = h;
+    }
+    props.addEventListener('input', ev => {
+      const k = ev.target.dataset.prop, e = buscar(st.sel); if (!k || !e) return;
+      if (!ev.target.__undo) { guardarDeshacer(); ev.target.__undo = true; }
+      e[k] = k === 'tam' ? +ev.target.value : ev.target.value;
+      pintarSinProps(); cambio(); // se redibuja el plano sin tocar el campo que se está escribiendo
+    });
+    props.addEventListener('change', ev => { const k = ev.target.dataset.prop, e = buscar(st.sel); if (!k || !e || ev.target.tagName !== 'SELECT') return; guardarDeshacer(); e[k] = k === 'tam' ? +ev.target.value : ev.target.value; pintar(); cambio(); });
+    props.addEventListener('click', ev => {
+      const b = ev.target.closest('button'); if (!b) return;
+      const e = buscar(st.sel); if (!e) return;
+      if (b.dataset.color) { guardarDeshacer(); e.color = b.dataset.color; pintar(); cambio(); }
+      if (b.dataset.cq === 'del') borrar(e.id);
+    });
+    let pintarPropsOff = false;
+    function pintarSinProps() { pintarPropsOff = true; try { pintar(); } finally { pintarPropsOff = false; } }
+    function borrar(id) {
+      const e = buscar(id); if (!e) return;
+      guardarDeshacer();
+      d.elementos = d.elementos.filter(x => x.id !== id);
+      if (e.t === 'equipo') d.elementos.forEach(x => { if (x.eq === id) x.eq = ''; });
+      if (st.sel === id) st.sel = null; if (st.eqActivo === id) st.eqActivo = (equipos()[0] || {}).id || null;
+      pintar(); cambio();
+    }
+    function siguienteNum() { const n = equipos().map(e => parseInt(e.num, 10)).filter(x => !isNaN(x)); return String(n.length ? Math.max(...n) + 1 : 1); }
+    function elementoEn(ev) { const g = ev.target.closest && ev.target.closest('[data-id]'); return g ? buscar(g.dataset.id) : null; }
+
+    svg.addEventListener('pointerdown', ev => {
+      svg.setPointerCapture(ev.pointerId);
+      st.punteros.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (st.punteros.size === 2) { st.arrastre = { pinch: true, d0: dist(), w0: st.view.w, c0: centro(), v0: Object.assign({}, st.view) }; st.prev = null; return; }
+      const p = aMundo(ev), e = elementoEn(ev);
+      if (ro || st.herr === 'mover') {
+        if (e && !ro) { st.sel = e.id; if (e.t === 'equipo') st.eqActivo = e.id; guardarDeshacer(); st.arrastre = { mover: e.id, p0: p, orig: JSON.parse(JSON.stringify(e)), movido: false }; pintar(); }
+        else { st.sel = null; st.arrastre = { pan: true, c0: { x: ev.clientX, y: ev.clientY }, v0: Object.assign({}, st.view) }; if (!ro) pintar(); }
+        return;
+      }
+      if (st.herr === 'borrar') { if (e) borrar(e.id); return; }
+      if (st.herr === 'muro') { const s0 = { x: snap(p.x), y: snap(p.y) }; st.prev = { t: 'muro', x1: s0.x, y1: s0.y, x2: s0.x, y2: s0.y }; st.arrastre = { dibujar: true }; pintar(); return; }
+      if (st.herr === 'recinto') { st.prev = { t: 'recinto', x: snap(p.x), y: snap(p.y), w: 0, h: 0 }; st.arrastre = { dibujar: true }; pintar(); return; }
+      guardarDeshacer();
+      let n;
+      if (st.herr === 'texto') n = { id: uid(), t: 'texto', x: snap(p.x), y: snap(p.y), txt: 'Texto', tam: 28 };
+      else if (st.herr === 'equipo') { n = { id: uid(), t: 'equipo', x: snap(p.x), y: snap(p.y), num: siguienteNum(), color: COLORES[equipos().length % COLORES.length] }; st.eqActivo = n.id; }
+      else { if (!buscar(st.eqActivo)) st.eqActivo = (equipos().slice(-1)[0] || {}).id || null; n = { id: uid(), t: st.herr, x: snap(p.x), y: snap(p.y), eq: st.eqActivo || '' }; }
+      d.elementos.push(n); st.sel = n.id; pintar(); cambio();
+      if (n.t === 'texto' || n.t === 'equipo') setTimeout(() => { const i = props.querySelector('input'); if (i) { i.focus(); i.select && i.select(); } }, 30);
+    });
+    function dist() { const a = [...st.punteros.values()]; return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1; }
+    function centro() { const a = [...st.punteros.values()]; return { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 }; }
+    svg.addEventListener('pointermove', ev => {
+      if (!st.punteros.has(ev.pointerId)) return;
+      st.punteros.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      const a = st.arrastre; if (!a) return;
+      const r = svg.getBoundingClientRect();
+      if (a.pinch && st.punteros.size === 2) {
+        const f = a.d0 / dist(), nw = Math.max(200, Math.min(d.ancho * 4, a.w0 * f)), c = centro();
+        const ux = (a.c0.x - r.left) / r.width, uy = (a.c0.y - r.top) / r.height, h0 = a.w0 * r.height / r.width, nh = nw * r.height / r.width;
+        const mx = a.v0.x + ux * a.w0, my = a.v0.y + uy * h0;
+        st.view.w = nw; st.view.x = mx - ux * nw - (c.x - a.c0.x) / r.width * nw; st.view.y = my - uy * nh - (c.y - a.c0.y) / r.height * nh; pintar(); return;
+      }
+      if (a.pan) { const k = st.view.w / r.width; st.view.x = a.v0.x - (ev.clientX - a.c0.x) * k; st.view.y = a.v0.y - (ev.clientY - a.c0.y) * k; pintar(); return; }
+      const p = aMundo(ev);
+      if (a.mover) {
+        const e = buscar(a.mover), o = a.orig, dx = snap(p.x - a.p0.x), dy = snap(p.y - a.p0.y);
+        if (dx || dy) a.movido = true;
+        if (e.t === 'muro') { e.x1 = o.x1 + dx; e.y1 = o.y1 + dy; e.x2 = o.x2 + dx; e.y2 = o.y2 + dy; } else { e.x = o.x + dx; e.y = o.y + dy; }
+        pintar(); return;
+      }
+      if (a.dibujar && st.prev) {
+        if (st.prev.t === 'muro') {
+          let x2 = snap(p.x), y2 = snap(p.y); const dx = x2 - st.prev.x1, dy = y2 - st.prev.y1, ang = Math.atan2(dy, dx) * 180 / Math.PI, L = Math.hypot(dx, dy);
+          const k = Math.round(ang / 45) * 45; if (Math.abs(ang - k) < 9) { x2 = snap(st.prev.x1 + Math.cos(k * Math.PI / 180) * L); y2 = snap(st.prev.y1 + Math.sin(k * Math.PI / 180) * L); }
+          st.prev.x2 = x2; st.prev.y2 = y2;
+        } else { st.prev.w = snap(p.x) - st.prev.x; st.prev.h = snap(p.y) - st.prev.y; }
+        pintar();
+      }
+    });
+    function soltar(ev) {
+      st.punteros.delete(ev.pointerId);
+      const a = st.arrastre;
+      if (st.punteros.size) { if (a && a.pinch) st.arrastre = null; return; }
+      st.arrastre = null;
+      if (a && a.mover) { if (a.movido) cambio(); else st.deshacer.pop(); }
+      if (a && a.dibujar && st.prev) {
+        const p = st.prev; st.prev = null;
+        const ok = p.t === 'muro' ? Math.hypot(p.x2 - p.x1, p.y2 - p.y1) >= GRID : Math.abs(p.w) >= GRID * 2 && Math.abs(p.h) >= GRID * 2;
+        if (ok) {
+          guardarDeshacer();
+          const n = p.t === 'muro' ? Object.assign({ id: uid() }, p) : { id: uid(), t: 'recinto', x: Math.min(p.x, p.x + p.w), y: Math.min(p.y, p.y + p.h), w: Math.abs(p.w), h: Math.abs(p.h), nombre: '' };
+          d.elementos.push(n); st.sel = p.t === 'recinto' ? n.id : null; pintar(); cambio();
+          if (p.t === 'recinto') setTimeout(() => { const i = props.querySelector('input'); i && i.focus(); }, 30);
+        } else pintar();
+      }
+    }
+    svg.addEventListener('pointerup', soltar); svg.addEventListener('pointercancel', soltar);
+    svg.addEventListener('wheel', ev => {
+      ev.preventDefault();
+      const r = svg.getBoundingClientRect(), p = aMundo(ev), f = ev.deltaY > 0 ? 1.15 : 1 / 1.15;
+      const nw = Math.max(200, Math.min(d.ancho * 4, st.view.w * f)), ux = (ev.clientX - r.left) / r.width, uy = (ev.clientY - r.top) / r.height;
+      st.view.w = nw; st.view.x = p.x - ux * nw; st.view.y = p.y - uy * nw * r.height / r.width; pintar();
+    }, { passive: false });
+    cont.querySelectorAll('[data-herr]').forEach(b => b.addEventListener('click', () => { st.herr = b.dataset.herr; st.sel = null; st.prev = null; pintar(); }));
+    cont.querySelectorAll('[data-zoom]').forEach(b => b.addEventListener('click', () => {
+      const k = +b.dataset.zoom;
+      if (k === 2) return ajustar();
+      const cx = st.view.x + st.view.w / 2, v = vb(), cy = st.view.y + v.h / 2, nw = Math.max(200, Math.min(d.ancho * 4, st.view.w * (k === 0 ? 0.75 : 1.33)));
+      st.view.w = nw; st.view.x = cx - nw / 2; st.view.y = cy - nw * (v.h / v.w) / 2; pintar();
+    }));
+    const undo = cont.querySelector('[data-cq="undo"]');
+    if (undo) undo.addEventListener('click', () => { const s = st.deshacer.pop(); if (s == null) return; d.elementos = JSON.parse(s); st.sel = null; pintar(); cambio(); });
+    function ajustar() {
+      const r = escena.getBoundingClientRect(), asp = r.height / Math.max(1, r.width);
+      const w = Math.max(d.ancho + 80, (d.alto + 80) / asp);
+      st.view = { w, x: d.ancho / 2 - w / 2, y: d.alto / 2 - w * asp / 2 }; pintar();
+    }
+    function obtener() { return { nombre: d.nombre, ancho: d.ancho, alto: d.alto, elementos: JSON.parse(JSON.stringify(d.elementos)), fondo: d.fondo || null }; }
+    setTimeout(() => {
+      ajustar();
+      if (op.compacto && st.view.w > 1100) { // en el teléfono parte más cerca, para que los símbolos se vean y se toquen bien
+        const elems = d.elementos.filter(e => e.x != null || e.x1 != null);
+        const cx = elems.length ? elems.reduce((s, e) => s + (e.x != null ? e.x : e.x1), 0) / elems.length : 500;
+        const cy = elems.length ? elems.reduce((s, e) => s + (e.y != null ? e.y : e.y1), 0) / elems.length : 400;
+        const r = escena.getBoundingClientRect(), asp = r.height / Math.max(1, r.width);
+        st.view.w = 1000; st.view.x = cx - 500; st.view.y = cy - 500 * asp; pintar();
+      }
+    }, 0);
+    return {
+      obtener,
+      herramienta(h) { st.herr = h; pintar(); },
+      seleccionado: () => st.sel,
+      fijarFondo(dataUrl, w, h, ref) {
+        guardarDeshacer();
+        fondo = dataUrl;
+        if (dataUrl && w && h) { const k = 2000 / w; d.ancho = 2000; d.alto = Math.round(h * k); d.fondo = Object.assign({ w, h }, ref || {}); }
+        else if (!dataUrl) d.fondo = null;
+        ajustar(); cambio();
+      },
+      fondoDataUrl: () => fondo,
+      ajustar,
+      repintar: pintar
+    };
+  }
+
+  /* Imagen (JPEG) del croquis con su simbología, para PDF o descarga. */
+  function exportar(datos, fondoDataUrl, maxAncho) {
+    const d = Object.assign({ ancho: 2000, alto: 1400, elementos: [] }, datos || {});
+    const W = Math.min(maxAncho || 2400, d.ancho), k = W / d.ancho, H = Math.round(d.alto * k);
+    return new Promise((ok, mal) => {
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+      const capa = () => {
+        const s = `<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="0 0 ${d.ancho} ${d.alto}">${fondoDataUrl ? '' : `<defs><pattern id="g" width="${GRID * 5}" height="${GRID * 5}" patternUnits="userSpaceOnUse"><path d="M${GRID * 5} 0H0V${GRID * 5}" fill="none" stroke="#E2E8F0" stroke-width="1.5"/></pattern></defs><rect width="${d.ancho}" height="${d.alto}" fill="url(#g)"/>`}${dibujarElementos(d, null, true)}<rect x="0" y="0" width="${d.ancho}" height="${d.alto}" fill="none" stroke="#94A3B8" stroke-width="3"/></svg>`;
+        const img = new Image();
+        img.onload = () => { cx.drawImage(img, 0, 0, W, H); try { ok(cv.toDataURL('image/jpeg', 0.9)); } catch (e) { mal(e); } };
+        img.onerror = () => mal(new Error('No se pudo dibujar el croquis'));
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s);
+      };
+      if (fondoDataUrl) { const f = new Image(); f.onload = () => { cx.globalAlpha = 0.8; cx.drawImage(f, 0, 0, W, H); cx.globalAlpha = 1; capa(); }; f.onerror = capa; f.src = fondoDataUrl; }
+      else capa();
+    });
+  }
+
+  /* Imagen o PDF (primera página) → JPEG de hasta 2000 px para usar de fondo. */
+  async function prepararFondo(file, pdfjs) {
+    const leer = f => new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = mal; r.readAsDataURL(f); });
+    let src, cv = document.createElement('canvas');
+    if (/pdf$/i.test(file.type) || /\.pdf$/i.test(file.name || '')) {
+      if (!pdfjs) throw new Error('Para usar un PDF de fondo, súbelo desde la plataforma, o usa una foto o captura del plano.');
+      const buf = await file.arrayBuffer(), pdf = await pdfjs.getDocument({ data: buf }).promise, pg = await pdf.getPage(1);
+      const v0 = pg.getViewport({ scale: 1 }), s = 2000 / Math.max(v0.width, v0.height), v = pg.getViewport({ scale: s });
+      cv.width = Math.round(v.width); cv.height = Math.round(v.height);
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+      await pg.render({ canvasContext: cx, viewport: v }).promise;
+    } else {
+      src = await leer(file);
+      const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se pudo leer la imagen')); i.src = src; });
+      const s = Math.min(1, 2000 / Math.max(img.width, img.height));
+      cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    }
+    return { dataUrl: cv.toDataURL('image/jpeg', 0.82), w: cv.width, h: cv.height };
+  }
+
+  window.C3Croquis = { montar, exportar, prepararFondo, dibujarElementos, COLORES };
+})();
+
+</script>
+<script>
   /* ===========================================================================
    * Act. 46 — Auditorías en terreno (APP)
    * El técnico ve los proyectos de auditoría que le asignaron (En curso), elige la plantilla
@@ -4011,8 +4316,11 @@
       try {
         const r = await postToServer({ action: 'auditoriaProyectos' });
         if (!r || !r.ok) { if (!silencioso) showMobToast((r && r.error) || 'No se pudo actualizar Auditorías', 'warning'); return false; }
-        A.cache = { proyectos: r.proyectos || [], plantillas: r.plantillas || [], informes: r.informes || [], at: new Date().toISOString(), owner: yo() };
+        let cq = [];
+        try { const r2 = await postToServer({ action: 'auditoriaCroquis' }); if (r2 && r2.ok) cq = r2.croquis || []; else cq = A.cache.croquis || []; } catch (e) { cq = A.cache.croquis || []; }
+        A.cache = { proyectos: r.proyectos || [], plantillas: r.plantillas || [], informes: r.informes || [], croquis: cq, at: new Date().toISOString(), owner: yo() };
         await guardarCache();
+        A.syncCroquis && A.syncCroquis();
         return true;
       } catch (e) { if (!silencioso && e.message !== 'auth') showMobToast('No se pudo conectar con el servidor', 'warning'); return false; }
     };
@@ -4072,10 +4380,10 @@
     };
     A.salir = function () { sec().classList.add('hidden'); A.form = null; switchMobileTab('inicio'); };
     const _sw = window.switchMobileTab;
-    window.switchMobileTab = function () { if (A.form) guardarBorrador(A.form); A.form = null; sec() && sec().classList.add('hidden'); return _sw.apply(this, arguments); };
+    window.switchMobileTab = function () { if (A.form) guardarBorrador(A.form); A.form = null; if (A.cqAbierto) A.cerrarCroquis(true); sec() && sec().classList.add('hidden'); return _sw.apply(this, arguments); };
     try { switchMobileTab = window.switchMobileTab; } catch (e) {}
     A.verProyecto = function (id) { if (A.form) guardarBorrador(A.form); A.form = null; A.vista = 'proyecto'; A.proyectoId = id; pintar(); window.scrollTo(0, 0); };
-    function pintarSiVisible() { if (sec() && !sec().classList.contains('hidden') && A.vista !== 'form') pintar(); }
+    function pintarSiVisible() { if (sec() && !sec().classList.contains('hidden') && A.vista !== 'form' && A.vista !== 'croquis') pintar(); }
 
     /* ---------- vistas ---------- */
     const chip = (txt, bg, fg) => `<span style="display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:${bg};color:${fg};font-size:11px;font-weight:700">${esc(txt)}</span>`;
@@ -4088,6 +4396,7 @@
 
     function pintar() {
       const s = sec(); if (!s) return;
+      if (A.vista === 'croquis' && A.cqAbierto) return; // el editor está montado
       if (A.vista === 'form' && A.form) { s.innerHTML = vistaForm(); return; }
       if (A.vista === 'proyecto' && proyecto(A.proyectoId)) { s.innerHTML = vistaProyecto(proyecto(A.proyectoId)); return; }
       A.vista = 'lista'; s.innerHTML = vistaLista();
@@ -4127,6 +4436,7 @@
         + (col.length ? tarjeta(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><p style="font-size:14px;font-weight:800;color:#9a3412;margin:0">Por enviar (${col.length})</p>${btnS(A.enviando ? 'Enviando…' : 'Enviar ahora', 'C3AudApp.procesarCola()', 'aud-enviar-cola')}</div>
             ${col.map(c => `<div style="padding:6px 0;border-top:1px solid #f1f5f9;font-size:13px"><b>${esc(c.record.tipoEquipo)}</b> · ${esc(c.record.area1.ubicacion)} ${c.estado === 'Enviando' ? chip('Enviando…', '#e0f2fe', '#075985') : ''}${c.error ? `<br><span style="color:#b91c1c">${esc(c.error)}</span>` : ''}</div>`).join('')}
             <p style="font-size:12px;color:#64748b;margin:6px 0 0">Guardados en el teléfono. Se envían solos al tener señal.</p>`, 'border-color:#fed7aa') : '')
+        + vistaCroquisApp(p)
         + tarjeta(`<p style="font-size:14px;font-weight:800;color:#002060;margin:0 0 4px">Mis informes enviados (${inf.length})</p>${inf.length ? inf.map(i => `<div data-aud-inf="${esc(i.id)}" style="padding:8px 0;border-top:1px solid #f1f5f9">
             <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="font-size:14px">N° ${String(i.numero || '').padStart(3, '0')} · ${esc(i.tipoEquipo)}</b>${chipVisado(i.visado)}</div>
             <span style="font-size:12px;color:#64748b">${esc(i.area1.ubicacion)}${i.area1.numero ? ' · Eq. ' + esc(i.area1.numero) : ''} · ${esc(fechaCl(i.fecha))}</span>
@@ -4264,6 +4574,125 @@
       showMobToast(enLinea() ? 'Enviando informe…' : 'Guardado: se enviará al tener señal', 'info');
       A.procesarCola();
     };
+
+
+    /* ---------- Croquis (Act. 47) ---------- */
+    const KCQ = 'c3_aud_cq', KF = id => 'c3_aud_fondo_' + id;
+    A.cq = {};
+    (async () => { try { A.cq = await C3OfflineDB.get(KCQ, {}) || {}; } catch (e) { A.cq = {}; } })();
+    const guardarCq = () => enFila(() => C3OfflineDB.set(KCQ, A.cq));
+    function listaCroquis(pid) {
+      const srv = (A.cache.croquis || []).filter(c => c.proyectoId === pid);
+      const locales = Object.values(A.cq).filter(x => x.owner === yo() && x.proyectoId === pid);
+      const out = srv.map(c => { const l = locales.find(x => x.id === c.id); return { clave: l ? l.clave : null, id: c.id, nombre: l && l.pendiente ? l.datos.nombre : c.nombre, pendiente: !!(l && l.pendiente), modificadoAt: c.modificadoAt, modificadoPor: c.modificadoPor, nEq: (l && l.pendiente ? l.datos : c).elementos.filter(e => e.t === 'equipo').length }; });
+      locales.filter(x => !x.id).forEach(l => out.push({ clave: l.clave, id: null, nombre: l.datos.nombre, pendiente: true, modificadoAt: l.actualizado, modificadoPor: { nombre: 'Tú' }, nEq: l.datos.elementos.filter(e => e.t === 'equipo').length }));
+      return out;
+    }
+    function vistaCroquisApp(p) {
+      const l = listaCroquis(p.id);
+      return tarjeta(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><p style="font-size:14px;font-weight:800;color:#002060;margin:0">Croquis (${l.length})</p>${btnS('<i class="fa-solid fa-plus"></i> Nuevo', `C3AudApp.nuevoCroquis('${esc(p.id)}')`, 'aud-cq-nuevo')}</div>
+        ${l.length ? l.map(c => `<div data-aud-cq="${esc(c.id || c.clave)}" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #f1f5f9"><div style="flex:1;min-width:0"><b style="font-size:14px">${esc(c.nombre)}</b> ${c.pendiente ? chip('Por subir', '#ffedd5', '#9a3412') : ''}<br><span style="font-size:12px;color:#64748b">${c.nEq} equipo(s) · ${esc(fechaCl(c.modificadoAt))} ${esc(String(c.modificadoAt || '').slice(11, 16))} · ${esc((c.modificadoPor || {}).nombre || '')}</span></div>
+          ${btnS('Abrir', `C3AudApp.abrirCroquis('${esc(c.id || '')}','${esc(c.clave || '')}')`, 'aud-cq-abrir-' + esc(c.id || c.clave))}</div>`).join('') : '<p style="margin:0;font-size:13px;color:#64748b">Dibuja la planta por piso o sector y ubica los equipos, difusores, retornos y termostatos.</p>'}`);
+    }
+    A.nuevoCroquis = function (pid) {
+      const nombre = (prompt('Nombre del piso o sector (ej: Piso 1 · Terminal):', '') || '').trim(); if (!nombre) return;
+      const clave = 'L-' + Date.now().toString(36);
+      A.cq[clave] = { clave, owner: yo(), proyectoId: pid, id: null, baseVersion: 0, pendiente: true, actualizado: new Date().toISOString(), datos: { nombre, ancho: 2000, alto: 1400, elementos: [], fondo: null }, fondoLocal: null };
+      guardarCq().then(() => A.abrirCroquis('', clave));
+    };
+    async function fondoServidor(fileId) {
+      try { const f = await C3OfflineDB.get(KF(fileId), null); if (f) return f; } catch (e) {}
+      if (!enLinea()) return null;
+      try { const r = await postToServer({ action: 'auditoriaFondo', fileId }); if (r && r.ok) { await enFila(() => C3OfflineDB.set(KF(fileId), r.dataUrl)); return r.dataUrl; } } catch (e) {}
+      return null;
+    }
+    A.abrirCroquis = async function (id, clave) {
+      let e = clave ? A.cq[clave] : Object.values(A.cq).find(x => x.id === id && x.owner === yo());
+      const srv = id ? (A.cache.croquis || []).find(c => c.id === id) : null;
+      if (!e && srv) { clave = 'S-' + srv.id; e = A.cq[clave] = { clave, owner: yo(), proyectoId: srv.proyectoId, id: srv.id, baseVersion: srv.version, pendiente: false, actualizado: srv.modificadoAt, datos: { nombre: srv.nombre, ancho: srv.ancho, alto: srv.alto, elementos: srv.elementos, fondo: srv.fondo }, fondoLocal: null }; }
+      else if (e && srv && !e.pendiente && srv.version !== e.baseVersion) { e.baseVersion = srv.version; e.datos = { nombre: srv.nombre, ancho: srv.ancho, alto: srv.alto, elementos: srv.elementos, fondo: srv.fondo }; }
+      if (!e) { showMobToast('No se encontró ese croquis', 'warning'); return; }
+      const fondo = e.fondoLocal || (e.datos.fondo && e.datos.fondo.fileId ? await fondoServidor(e.datos.fondo.fileId) : null);
+      A.vista = 'croquis'; A.cqAbierto = e.clave;
+      const p = proyecto(e.proyectoId) || {};
+      sec().innerHTML = cab('Croquis', esc(p.codigo || '') + ' · ' + esc(p.nombre || ''), 'C3AudApp.cerrarCroquis()')
+        + `<input id="aud-cq-nombre" value="${esc(e.datos.nombre)}" oninput="C3AudApp.cqNombre(this.value)" style="width:100%;height:44px;border-radius:12px;border:1px solid #cbd5e1;padding:0 12px;font-size:15px;font-weight:700">
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><input type="file" accept="image/*" capture="environment" id="aud-cq-fcam" onchange="C3AudApp.cqFondo(this)" style="display:none"><input type="file" accept="image/*" id="aud-cq-fgal" onchange="C3AudApp.cqFondo(this)" style="display:none">
+            ${btnS('<i class="fa-solid fa-camera"></i> Fondo', "document.getElementById('aud-cq-fcam').click()", 'aud-cq-fondo-cam')}${btnS('<i class="fa-solid fa-image"></i> Fondo galería', "document.getElementById('aud-cq-fgal').click()", 'aud-cq-fondo-gal')}${btnS('Quitar fondo', 'C3AudApp.cqQuitarFondo()')}${btnS('<i class="fa-solid fa-file-pdf"></i> PDF', 'C3AudApp.cqPdf()', 'aud-cq-pdf')}</div>
+          <p id="aud-cq-estado" style="font-size:12px;color:#64748b;margin:0">${e.pendiente ? 'Guardado en el teléfono · por subir' : 'Sincronizado'}</p><div id="aud-cq-editor"></div>
+          <button type="button" onclick="C3AudApp.cerrarCroquis()" style="width:100%;height:46px;border-radius:12px;background:#0070C0;color:#fff;font-weight:700;font-size:15px">Listo</button>`;
+      A.cqInst = C3Croquis.montar($('aud-cq-editor'), e.datos, { compacto: true, alto: '58vh', fondoDataUrl: fondo, alCambiar: d => { const x = A.cq[A.cqAbierto]; if (!x) return; x.datos = Object.assign(d, { nombre: x.datos.nombre }); marcarCq(); } });
+      window.scrollTo(0, 0);
+    };
+    let tCq = null, tSubir = null;
+    function marcarCq() {
+      const x = A.cq[A.cqAbierto]; if (!x) return;
+      x.pendiente = true; x.actualizado = new Date().toISOString();
+      const est = $('aud-cq-estado'); if (est) est.innerText = 'Guardado en el teléfono · por subir';
+      clearTimeout(tCq); tCq = setTimeout(guardarCq, 600);
+      clearTimeout(tSubir); tSubir = setTimeout(() => A.syncCroquis(), 4000);
+    }
+    A.cqNombre = v => { const x = A.cq[A.cqAbierto]; if (x) { x.datos.nombre = v; marcarCq(); } };
+    A.cqFondo = async function (input) {
+      const f = input.files && input.files[0]; input.value = ''; if (!f) return;
+      try { const r = await C3Croquis.prepararFondo(f, null); const x = A.cq[A.cqAbierto]; x.fondoLocal = r.dataUrl; A.cqInst.fijarFondo(r.dataUrl, r.w, r.h, {}); }
+      catch (e) { showMobToast(e.message || 'No se pudo usar esa imagen', 'warning'); }
+    };
+    A.cqQuitarFondo = () => { const x = A.cq[A.cqAbierto]; if (!x) return; x.fondoLocal = null; A.cqInst.fijarFondo(null); };
+    A.cqPdf = async function () {
+      const x = A.cq[A.cqAbierto]; if (!x) return;
+      if (!window.jspdf) { showMobToast('No se pudo cargar el generador de PDF', 'warning'); return; }
+      try {
+        const img = await C3Croquis.exportar(Object.assign({}, x.datos, A.cqInst.obtener()), A.cqInst.fondoDataUrl(), 2000);
+        const p = proyecto(x.proyectoId) || {};
+        const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' });
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(0, 32, 96); doc.text('CROQUIS DE UBICACIÓN DE EQUIPOS', 10, 12);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(51, 65, 85); doc.text(`${p.codigo || ''} · ${p.nombre || ''} · ${x.datos.nombre} · ${fechaCl(hoy())}`, 10, 18);
+        const dims = await new Promise(ok => { const i = new Image(); i.onload = () => ok([i.width, i.height]); i.src = img; });
+        const maxW = 277, maxH = 180, k = Math.min(maxW / dims[0], maxH / dims[1]);
+        doc.addImage(img, 'JPEG', 10, 22, dims[0] * k, dims[1] * k);
+        doc.setFontSize(7); doc.setTextColor(100, 116, 139); doc.text('Croquis referencial, sin escala. Ubicaciones aproximadas. Climatres · C3.AUD-003', 10, 205);
+        doc.save(`${p.codigo || 'AUD'}_Croquis_${String(x.datos.nombre).replace(/[^A-Za-z0-9]+/g, '_')}.pdf`);
+      } catch (e) { showMobToast('No se pudo generar el PDF: ' + (e.message || e), 'warning'); }
+    };
+    A.cerrarCroquis = function (silencioso) {
+      clearTimeout(tCq); guardarCq(); A.cqAbierto = null; A.cqInst = null;
+      if (!silencioso) { A.vista = 'proyecto'; pintar(); window.scrollTo(0, 0); }
+      A.syncCroquis();
+    };
+    A.syncCroquis = async function () {
+      if (A.subiendoCq || !enLinea()) return;
+      const pend = Object.values(A.cq).filter(x => x.owner === yo() && x.pendiente); if (!pend.length) return;
+      A.subiendoCq = true;
+      try {
+        for (const x of pend) {
+          try {
+            if (x.datos.fondo && !x.datos.fondo.fileId && x.fondoLocal) {
+              const r = await postToServer({ action: 'auditoriaFondoSubir', proyectoId: x.proyectoId, dataUrl: x.fondoLocal });
+              if (!r || !r.ok) throw new Error((r && r.error) || 'No se pudo subir el fondo');
+              x.datos.fondo.fileId = r.fileId; await enFila(() => C3OfflineDB.set(KF(r.fileId), x.fondoLocal)); await guardarCq();
+            }
+            const marca = x.actualizado;
+            const enviar = Object.assign({}, x.datos, { id: x.id, proyectoId: x.proyectoId, baseVersion: x.baseVersion });
+            let r = await postToServer({ action: 'auditoriaCroquisGuardar', croquis: enviar });
+            if (r && r.conflicto) {
+              const nom = x.datos.nombre + ' (copia de ' + ((appState.currentUser || {}).nombre || 'técnico') + ')';
+              r = await postToServer({ action: 'auditoriaCroquisGuardar', croquis: Object.assign({}, enviar, { id: null, baseVersion: 0, nombre: nom }) });
+              if (r && r.ok) { x.datos.nombre = nom; showMobToast('Otra persona cambió el croquis: tus cambios quedaron como "' + nom + '"', 'warning'); }
+            }
+            if (!r || !r.ok) throw new Error((r && r.error) || 'No se pudo subir el croquis');
+            x.id = r.croquis.id; x.baseVersion = r.croquis.version;
+            x.pendiente = x.actualizado !== marca; // si se siguió dibujando mientras subía, queda pendiente
+            if (x.pendiente) { clearTimeout(tSubir); tSubir = setTimeout(() => A.syncCroquis(), 3000); }
+            A.cache.croquis = [r.croquis].concat((A.cache.croquis || []).filter(c => c.id !== r.croquis.id));
+            await guardarCq(); await guardarCache();
+            if (A.cqAbierto === x.clave && !x.pendiente) { const est = $('aud-cq-estado'); if (est) est.innerText = 'Sincronizado · v' + r.croquis.version; }
+          } catch (e) { if (e.message === 'auth') break; const est = A.cqAbierto === x.clave && $('aud-cq-estado'); if (est) est.innerText = 'Guardado en el teléfono · ' + (navigator.onLine ? e.message : 'se sube al tener señal'); }
+        }
+      } finally { A.subiendoCq = false; }
+      pintarSiVisible();
+    };
+    window.addEventListener('online', () => setTimeout(() => A.syncCroquis(), 2500));
 
     /* ---------- arranque ---------- */
     A.iniciar = async function () { await cargarLocal(); A.pintarInicio(); if (enLinea()) { if (await A.refrescar(true)) A.pintarInicio(); A.procesarCola(); } };
