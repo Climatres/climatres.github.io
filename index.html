@@ -4260,7 +4260,118 @@
     return { dataUrl: cv.toDataURL('image/jpeg', 0.82), w: cv.width, h: cv.height };
   }
 
-  window.C3Croquis = { montar, exportar, prepararFondo, dibujarElementos, COLORES };
+  /* Página A4 apaisada completa del croquis (Act. 48): cabecera Climatres, dibujo encuadrado
+   * al contenido y centrado, simbología al costado y nota de croquis referencial.
+   * Se dibuja en un canvas (10 px por mm) para que el PDF salga igual en la plataforma y en la APP. */
+  function limites(d, conFondo) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const u = (a, b, c, e) => { x0 = Math.min(x0, a); y0 = Math.min(y0, b); x1 = Math.max(x1, c); y1 = Math.max(y1, e); };
+    d.elementos.forEach(e => {
+      if (e.t === 'muro') u(Math.min(e.x1, e.x2) - 10, Math.min(e.y1, e.y2) - 10, Math.max(e.x1, e.x2) + 10, Math.max(e.y1, e.y2) + 10);
+      else if (e.t === 'recinto') u(Math.min(e.x, e.x + e.w), Math.min(e.y, e.y + e.h), Math.max(e.x, e.x + e.w), Math.max(e.y, e.y + e.h));
+      else if (e.t === 'texto') { const t = e.tam || 28; u(e.x, e.y - t, e.x + String(e.txt || 'Texto').length * t * 0.6, e.y + t * 0.3); }
+      else if (e.t === 'equipo') u(e.x - 44, e.y - 30, e.x + 44, e.y + 30);
+      else if (e.x != null) u(e.x - 32, e.y - 32, e.x + 32, e.y + 32);
+    });
+    if (conFondo || !isFinite(x0)) u(0, 0, d.ancho, d.alto);
+    const m = conFondo ? 20 : 80;
+    // tamaño mínimo para que un croquis con pocos símbolos no salga gigante
+    const w = Math.max(1300, x1 - x0 + 2 * m), h = Math.max(900, y1 - y0 + 2 * m);
+    return { x: (x0 + x1) / 2 - w / 2, y: (y0 + y1) / 2 - h / 2, w, h };
+  }
+  function cargarImg(src) { return new Promise(ok => { if (!src) return ok(null); const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; }); }
+  function partir(txt, n) { const out = []; let l = ''; String(txt || '').split(/\s+/).forEach(w => { if ((l + ' ' + w).trim().length > n) { if (l) out.push(l); l = w; } else l = (l + ' ' + w).trim(); }); if (l) out.push(l); return out; }
+  async function pagina(datos, fondoDataUrl, info) {
+    info = info || {};
+    const d = Object.assign({ ancho: 2000, alto: 1400, elementos: [] }, JSON.parse(JSON.stringify(datos || {})));
+    const W = 2970, H = 2100, M = 80;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+    const fondo = await cargarImg(fondoDataUrl);
+    // Zonas
+    const hy = 70, hh = 170, by = hy + hh + 30, bh = 1690, pw = 620, px = W - M - pw, dx = M, dw = px - 30 - M;
+    // Encuadre: el contenido se agranda lo más posible dentro del recuadro, centrado y sin deformarse
+    const b = limites(d, !!fondo), asp = dw / bh;
+    let vw = b.w, vh = b.h; if (vw / vh > asp) vh = vw / asp; else vw = vh * asp;
+    const vx = b.x - (vw - b.w) / 2, vy = b.y - (vh - b.h) / 2, k = dw / vw;
+    if (fondo) { cx.save(); cx.beginPath(); cx.rect(dx, by, dw, bh); cx.clip(); cx.globalAlpha = 0.8; cx.drawImage(fondo, dx + (0 - vx) * k, by + (0 - vy) * k, d.ancho * k, d.alto * k); cx.restore(); }
+    // Cabecera
+    const c1 = Math.round((W - 2 * M) * 0.24), c3 = Math.round((W - 2 * M) * 0.28), c2 = W - 2 * M - c1 - c3;
+    const T = (x, y, t, o) => `<text x="${x}" y="${y}" font-family="Arial" font-size="${(o && o.s) || 22}"${o && o.b ? ' font-weight="bold"' : ''} fill="${(o && o.c) || '#0F172A'}"${o && o.a ? ` text-anchor="${o.a}"` : ''}>${esc(t)}</text>`;
+    let g = `<rect x="${M}" y="${hy}" width="${W - 2 * M}" height="${hh}" fill="#fff" stroke="#BFD7EA" stroke-width="3"/><line x1="${M + c1}" y1="${hy}" x2="${M + c1}" y2="${hy + hh}" stroke="#BFD7EA" stroke-width="3"/><line x1="${M + c1 + c2}" y1="${hy}" x2="${M + c1 + c2}" y2="${hy + hh}" stroke="#BFD7EA" stroke-width="3"/>`;
+    g += T(M + c1 + c2 / 2, hy + 72, info.titulo || 'CROQUIS DE UBICACIÓN DE EQUIPOS', { s: 38, b: 1, c: '#002060', a: 'middle' });
+    g += T(M + c1 + c2 / 2, hy + 118, info.subtitulo || '', { s: 26, c: '#334155', a: 'middle' });
+    const blanco = !!info.blanco; // Act. 50: hoja cuadriculada para dibujar a mano en terreno
+    (blanco ? [['Código: ', info.codigo || ''], ['Piso / Sector: ', '______________________'], ['Técnico: ', '___________________________'], ['Fecha: ', '_____ / _____ / ________']]
+      : [['Código: ', info.codigo], ['Departamento: ', info.departamento || 'Ingeniería y Proyectos'], ['Revisión: ', info.revision || '00'], ['Fecha: ', info.fecha || '']]).forEach(([e, v], i) => {
+      const y = hy + 42 + i * 36; g += `<text x="${M + c1 + c2 + 22}" y="${y}" font-family="Arial" font-size="23" fill="#0F172A"><tspan font-weight="bold">${esc(e)}</tspan>${esc(v || '')}</text>`; });
+    // Dibujo
+    if (blanco) { // cuadrícula de 5 mm con líneas guía cada 2,5 cm
+      g += `<defs><pattern id="gb1" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M50 0H0V50" fill="none" stroke="#D5E3F0" stroke-width="1.6"/></pattern><pattern id="gb2" width="250" height="250" patternUnits="userSpaceOnUse"><path d="M250 0H0V250" fill="none" stroke="#9DB9D3" stroke-width="2.6"/></pattern></defs>`
+        + `<rect x="${dx}" y="${by}" width="${dw}" height="${bh}" fill="url(#gb1)"/><rect x="${dx}" y="${by}" width="${dw}" height="${bh}" fill="url(#gb2)"/>`;
+    } else
+    g += `<svg x="${dx}" y="${by}" width="${dw}" height="${bh}" viewBox="${vx} ${vy} ${vw} ${vh}">${fondo ? '' : `<defs><pattern id="gp" width="${GRID * 5}" height="${GRID * 5}" patternUnits="userSpaceOnUse"><path d="M${GRID * 5} 0H0V${GRID * 5}" fill="none" stroke="#E2E8F0" stroke-width="1.5"/></pattern></defs><rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="url(#gp)"/>`}${dibujarElementos(d, null, false)}</svg>`;
+    g += `<rect x="${dx}" y="${by}" width="${dw}" height="${bh}" fill="none" stroke="#94A3B8" stroke-width="3"/>`;
+    // Simbología
+    const usados = t => d.elementos.some(e => e.t === t);
+    const filas = [['muro', 'Muro'], ['recinto', 'Recinto'], ['equipo', 'Equipo de climatización (N°)'], ['difusor', 'Difusor de inyección'], ['retorno', 'Rejilla de retorno'], ['termostato', 'Termostato'], ['extractor', 'Extractor'], ['inyector', 'Inyector']].filter(([t]) => blanco || usados(t));
+    const eqs = d.elementos.filter(e => e.t === 'equipo');
+    const hayLinea = blanco || d.elementos.some(e => TERMINALES.includes(e.t) && eqs.some(q => q.id === e.eq));
+    if (hayLinea) filas.push(['linea', 'Conexión del terminal a su equipo']);
+    const filasEq = Math.ceil(eqs.length / 4);
+    const NB = 7; // líneas para anotar equipos a mano
+    const sh = 70 + filas.length * 62 + (eqs.length ? 50 + filasEq * 54 : 0) + (blanco ? 50 + NB * 50 : 0) + 10;
+    g += `<rect x="${px}" y="${by}" width="${pw}" height="${sh}" fill="#fff" stroke="#BFD7EA" stroke-width="3"/><rect x="${px}" y="${by}" width="${pw}" height="56" fill="#002060"/>` + T(px + 22, by + 38, 'SIMBOLOGÍA', { s: 26, b: 1, c: '#fff' });
+    filas.forEach(([t, n], i) => {
+      const y = by + 70 + i * 62 + 31, x = px + 70, sc = 0.8;
+      let ic;
+      if (t === 'muro') ic = `<line x1="${x - 36}" y1="${y}" x2="${x + 36}" y2="${y}" stroke="#1E293B" stroke-width="9" stroke-linecap="round"/>`;
+      else if (t === 'recinto') ic = `<rect x="${x - 36}" y="${y - 20}" width="72" height="40" fill="rgba(0,112,192,0.05)" stroke="#475569" stroke-width="4"/>`;
+      else if (t === 'linea') ic = `<line x1="${x - 36}" y1="${y}" x2="${x + 36}" y2="${y}" stroke="#0070C0" stroke-width="3" stroke-dasharray="10 7"/>`;
+      else { const el = t === 'equipo' ? { t, x: 0, y: 0, num: 'N°', color: '#0070C0' } : { t, x: 0, y: 0 }; ic = `<g transform="translate(${x} ${y}) scale(${sc})">${dibujarElementos({ elementos: [el] }, null, false)}</g>`; }
+      g += ic + T(px + 135, y + 8, n, { s: 23, c: '#334155' });
+    });
+    if (eqs.length) {
+      const y0 = by + 70 + filas.length * 62;
+      g += `<line x1="${px + 20}" y1="${y0 + 6}" x2="${px + pw - 20}" y2="${y0 + 6}" stroke="#E2E8F0" stroke-width="2"/>` + T(px + 22, y0 + 38, 'Equipos en el croquis', { s: 21, b: 1, c: '#002060' });
+      eqs.forEach((q, i) => { const x = px + 22 + (i % 4) * 146, y = y0 + 58 + Math.floor(i / 4) * 54; g += `<rect x="${x}" y="${y}" width="44" height="32" rx="5" fill="${q.color || COLORES[0]}"/>` + T(x + 54, y + 24, 'Eq. ' + (q.num || '?'), { s: 21, c: '#334155' }); });
+    }
+    if (blanco) {
+      const y0 = by + 70 + filas.length * 62;
+      g += `<line x1="${px + 20}" y1="${y0 + 6}" x2="${px + pw - 20}" y2="${y0 + 6}" stroke="#E2E8F0" stroke-width="2"/>` + T(px + 22, y0 + 38, 'Equipos (N° · ubicación)', { s: 21, b: 1, c: '#002060' });
+      for (let i = 0; i < NB; i++) { const y = y0 + 92 + i * 50; g += T(px + 22, y, 'N°', { s: 20, c: '#64748B' }) + `<line x1="${px + 60}" y1="${y + 4}" x2="${px + 140}" y2="${y + 4}" stroke="#94A3B8" stroke-width="2"/><line x1="${px + 160}" y1="${y + 4}" x2="${px + pw - 22}" y2="${y + 4}" stroke="#94A3B8" stroke-width="2"/>`; }
+    }
+    // Nota
+    const nota = (blanco ? ['Dibuja cada equipo con su N° y une cada terminal a su equipo con una línea.'] : []).concat(['Croquis para efecto referencial.', 'Planta no a escala; no representa un plano de arquitectura.', 'Las ubicaciones de equipos y terminales son aproximadas.']);
+    const lineas = []; nota.forEach(t => partir(t, 40).forEach(l => lineas.push(l)));
+    const extra = info.modificado ? partir(info.modificado, 44) : [];
+    const nh = 64 + lineas.length * 32 + (extra.length ? 16 + extra.length * 28 : 0) + 16, ny = by + bh - nh;
+    g += `<rect x="${px}" y="${ny}" width="${pw}" height="${nh}" fill="#FFF7E6" stroke="#F0C36D" stroke-width="3"/>` + T(px + 22, ny + 40, 'NOTA', { s: 23, b: 1, c: '#92400E' });
+    lineas.forEach((l, i) => { g += T(px + 22, ny + 76 + i * 32, l, { s: 22, c: '#78350F' }); });
+    extra.forEach((l, i) => { g += T(px + 22, ny + 76 + lineas.length * 32 + 12 + i * 28, l, { s: 18, c: '#64748B' }); });
+    // Pie (en la APP; en la plataforma lo pone c3PdfPie)
+    if (info.pie) {
+      g += `<line x1="${M}" y1="${H - 70}" x2="${W - M}" y2="${H - 70}" stroke="#D9E1EC" stroke-width="2"/>` + T(M, H - 38, info.pie, { s: 20, c: '#5A657D' })
+        + T(W / 2, H - 38, info.codigoDoc || 'C3.AUD-003', { s: 20, b: 1, c: '#5A657D', a: 'middle' }) + T(W - M, H - 38, 'Página 1 de 1', { s: 20, c: '#5A657D', a: 'end' });
+    }
+    const svg = `<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg>`;
+    const capa = await cargarImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg));
+    if (!capa) throw new Error('No se pudo dibujar el croquis');
+    cx.drawImage(capa, 0, 0, W, H);
+    // Logo (si viene blanco, se tiñe azul Climatres)
+    const logo = await cargarImg(info.logo);
+    if (logo) {
+      const mw = c1 - 60, mh = hh - 60, s2 = Math.min(mw / logo.width, mh / logo.height), lw = logo.width * s2, lh = logo.height * s2;
+      let src = logo;
+      if (info.teñirLogo) { const t = document.createElement('canvas'); t.width = Math.ceil(lw); t.height = Math.ceil(lh); const tc = t.getContext('2d'); tc.drawImage(logo, 0, 0, lw, lh); tc.globalCompositeOperation = 'source-in'; tc.fillStyle = '#002060'; tc.fillRect(0, 0, t.width, t.height); src = t; }
+      cx.drawImage(src, M + (c1 - lw) / 2, hy + (hh - lh) / 2, lw, lh);
+    } else { cx.font = 'bold 44px Arial'; cx.fillStyle = '#002060'; cx.textAlign = 'center'; cx.fillText('CLIMATRES', M + c1 / 2, hy + hh / 2 + 16); }
+    return cv;
+  }
+
+  // Hoja cuadriculada en blanco (A4 apaisada) para llevar a terreno
+  function hojaBlanco(info) { return pagina({ elementos: [] }, null, Object.assign({ titulo: 'CROQUIS DE TERRENO', blanco: true }, info || {})); }
+  window.C3Croquis = { montar, exportar, pagina, hojaBlanco, prepararFondo, dibujarElementos, COLORES };
 })();
 
 </script>
@@ -4281,7 +4392,7 @@
     const enLinea = () => navigator.onLine && !!appState.gasUrl && !!appState.token;
     const hoy = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
     const fechaCl = s => String(s || '').slice(0, 10).split('-').reverse().join('-');
-    const claseDesgaste = d => { d = +d; if (d === '' || isNaN(d)) return ['', '#64748b']; return d <= 15 ? ['Excelente', '#047857'] : d <= 30 ? ['Bueno', '#16a34a'] : d <= 50 ? ['Desgaste medio', '#ca8a04'] : d <= 65 ? ['Deteriorado', '#ea580c'] : d <= 85 ? ['Crítico', '#dc2626'] : ['Fin de ciclo de vida', '#7f1d1d']; };
+    const claseDesgaste = d => { d = +d; if (d === '' || isNaN(d)) return ['', 'rgb(var(--c3-text2))']; return d <= 15 ? ['Excelente', 'rgb(var(--c3-okfg))'] : d <= 30 ? ['Bueno', '#16a34a'] : d <= 50 ? ['Desgaste medio', '#ca8a04'] : d <= 65 ? ['Deteriorado', '#ea580c'] : d <= 85 ? ['Crítico', 'rgb(var(--c3-errfg))'] : ['Fin de ciclo de vida', 'rgb(var(--c3-errfg))']; };
     const $ = id => document.getElementById(id);
     const sec = () => $('tab-view-auditoria');
     let guardando = Promise.resolve();
@@ -4387,12 +4498,12 @@
 
     /* ---------- vistas ---------- */
     const chip = (txt, bg, fg) => `<span style="display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:${bg};color:${fg};font-size:11px;font-weight:700">${esc(txt)}</span>`;
-    const chipVisado = v => v === 'Aprobado' ? chip('Aprobado', '#dcfce7', '#166534') : v === 'Rechazado' ? chip('Devuelto', '#fee2e2', '#991b1b') : chip('En visado', '#e0f2fe', '#075985');
-    const cab = (titulo, sub, volver) => `<div style="display:flex;align-items:center;gap:10px"><button type="button" id="aud-volver" onclick="${volver}" style="width:42px;height:42px;border-radius:12px;border:1px solid #d9e1ec;background:#fff;color:#002060" aria-label="Volver"><i class="fa-solid fa-arrow-left"></i></button>
-      <div style="min-width:0"><p style="font-size:12px;color:#64748b;margin:0">${sub}</p><h3 style="font-size:17px;font-weight:800;margin:0;color:#002060">${titulo}</h3></div></div>`;
-    const tarjeta = (html, estilo) => `<div style="background:#fff;border:1px solid #d9e1ec;border-radius:14px;padding:14px;${estilo || ''}">${html}</div>`;
-    const btnP = (txt, on, id, estilo) => `<button type="button" ${id ? `id="${id}"` : ''} onclick="${on}" style="width:100%;height:48px;border-radius:12px;background:#0070C0;color:#fff;font-weight:700;font-size:15px;${estilo || ''}">${txt}</button>`;
-    const btnS = (txt, on, id, estilo) => `<button type="button" ${id ? `id="${id}"` : ''} onclick="${on}" style="height:40px;padding:0 14px;border-radius:10px;border:1.5px solid #0070C0;background:#fff;color:#0070C0;font-weight:700;font-size:13px;${estilo || ''}">${txt}</button>`;
+    const chipVisado = v => v === 'Aprobado' ? chip('Aprobado', 'rgb(var(--c3-okbg))', 'rgb(var(--c3-okfg))') : v === 'Rechazado' ? chip('Devuelto', 'rgb(var(--c3-errbg))', 'rgb(var(--c3-errfg))') : chip('En visado', 'rgb(var(--c3-soft))', 'rgb(var(--c3-action))');
+    const cab = (titulo, sub, volver) => `<div style="display:flex;align-items:center;gap:10px"><button type="button" id="aud-volver" onclick="${volver}" style="width:42px;height:42px;border-radius:12px;border:1px solid rgb(var(--c3-border));background:rgb(var(--c3-surface));color:rgb(var(--c3-text))" aria-label="Volver"><i class="fa-solid fa-arrow-left"></i></button>
+      <div style="min-width:0"><p style="font-size:12px;color:rgb(var(--c3-text2));margin:0">${sub}</p><h3 style="font-size:17px;font-weight:800;margin:0;color:rgb(var(--c3-text))">${titulo}</h3></div></div>`;
+    const tarjeta = (html, estilo) => `<div style="background:rgb(var(--c3-surface));border:1px solid rgb(var(--c3-border));border-radius:14px;padding:14px;${estilo || ''}">${html}</div>`;
+    const btnP = (txt, on, id, estilo) => `<button type="button" ${id ? `id="${id}"` : ''} onclick="${on}" style="width:100%;height:48px;border-radius:12px;background:rgb(var(--c3-action));color:#fff;font-weight:700;font-size:15px;${estilo || ''}">${txt}</button>`;
+    const btnS = (txt, on, id, estilo) => `<button type="button" ${id ? `id="${id}"` : ''} onclick="${on}" style="height:40px;padding:0 14px;border-radius:10px;border:1.5px solid rgb(var(--c3-action));background:rgb(var(--c3-surface));color:rgb(var(--c3-action));font-weight:700;font-size:13px;${estilo || ''}">${txt}</button>`;
 
     function pintar() {
       const s = sec(); if (!s) return;
@@ -4406,17 +4517,17 @@
       const proys = A.cache.owner === yo() ? A.cache.proyectos : [];
       const huerfanos = misBorradores().filter(b => !proyecto(b.proyectoId)).length + miCola().filter(c => !proyecto(c.record.proyectoId)).length;
       return cab('Auditorías', 'Levantamiento por equipo', 'C3AudApp.salir()')
-        + (A.cache.at ? `<p style="font-size:12px;color:#64748b">Actualizado ${esc(fechaCl(A.cache.at))} ${esc(String(A.cache.at).slice(11, 16))} ${enLinea() ? '' : '· sin conexión'}</p>` : '')
+        + (A.cache.at ? `<p style="font-size:12px;color:rgb(var(--c3-text2))">Actualizado ${esc(fechaCl(A.cache.at))} ${esc(String(A.cache.at).slice(11, 16))} ${enLinea() ? '' : '· sin conexión'}</p>` : '')
         + (proys.length ? proys.map(p => {
           const inf = A.cache.informes.filter(i => i.proyectoId === p.id), dev = inf.filter(i => i.visado === 'Rechazado').length;
           const bor = misBorradores(p.id).length, col = miCola(p.id).length;
-          return `<button type="button" data-aud-proy="${esc(p.id)}" onclick="C3AudApp.verProyecto('${esc(p.id)}')" style="width:100%;text-align:left;background:#fff;border:1px solid #d9e1ec;border-radius:14px;padding:14px;display:block">
-            <p style="font-family:monospace;font-size:12px;font-weight:700;color:#0070C0;margin:0">${esc(p.codigo)}</p>
-            <p style="font-size:16px;font-weight:800;color:#0f172a;margin:2px 0">${esc(p.nombre)}</p>
-            <p style="font-size:13px;color:#475569;margin:0">${esc([p.razonSocial, p.direccion, p.comuna].filter(Boolean).join(' · '))}</p>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${chip(inf.length + ' enviado' + (inf.length === 1 ? '' : 's'), '#f1f5f9', '#334155')}${bor ? chip(bor + ' en curso', '#fef9c3', '#854d0e') : ''}${col ? chip(col + ' por enviar', '#ffedd5', '#9a3412') : ''}${dev ? chip(dev + ' devuelto' + (dev === 1 ? '' : 's'), '#fee2e2', '#991b1b') : ''}</div></button>`;
-        }).join('') : tarjeta('<p style="margin:0;font-size:14px;color:#475569">No tienes proyectos de auditoría asignados en curso. Si deberías tener uno, pide al administrador que te agregue en el proyecto.</p>'))
-        + (huerfanos ? tarjeta(`<p style="margin:0;font-size:13px;color:#9a3412">Tienes ${huerfanos} informe(s) de un proyecto que ya no está en curso o no tienes asignado. Quedan guardados en el teléfono; avisa al administrador.</p>`) : '')
+          return `<button type="button" data-aud-proy="${esc(p.id)}" onclick="C3AudApp.verProyecto('${esc(p.id)}')" style="width:100%;text-align:left;background:rgb(var(--c3-surface));border:1px solid rgb(var(--c3-border));border-radius:14px;padding:14px;display:block">
+            <p style="font-family:monospace;font-size:12px;font-weight:700;color:rgb(var(--c3-action));margin:0">${esc(p.codigo)}</p>
+            <p style="font-size:16px;font-weight:800;color:rgb(var(--c3-text));margin:2px 0">${esc(p.nombre)}</p>
+            <p style="font-size:13px;color:rgb(var(--c3-text2));margin:0">${esc([p.razonSocial, p.direccion, p.comuna].filter(Boolean).join(' · '))}</p>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${chip(inf.length + ' enviado' + (inf.length === 1 ? '' : 's'), 'rgb(var(--c3-border))', 'rgb(var(--c3-text))')}${bor ? chip(bor + ' en curso', 'rgb(var(--c3-warnbg))', 'rgb(var(--c3-warnfg))') : ''}${col ? chip(col + ' por enviar', 'rgb(var(--c3-warnbg))', 'rgb(var(--c3-warnfg))') : ''}${dev ? chip(dev + ' devuelto' + (dev === 1 ? '' : 's'), 'rgb(var(--c3-errbg))', 'rgb(var(--c3-errfg))') : ''}</div></button>`;
+        }).join('') : tarjeta('<p style="margin:0;font-size:14px;color:rgb(var(--c3-text2))">No tienes proyectos de auditoría asignados en curso. Si deberías tener uno, pide al administrador que te agregue en el proyecto.</p>'))
+        + (huerfanos ? tarjeta(`<p style="margin:0;font-size:13px;color:rgb(var(--c3-warnfg))">Tienes ${huerfanos} informe(s) de un proyecto que ya no está en curso o no tienes asignado. Quedan guardados en el teléfono; avisa al administrador.</p>`) : '')
         + btnS('<i class="fa-solid fa-rotate"></i> Actualizar', 'C3AudApp.actualizarAhora()', 'aud-actualizar', 'width:100%');
     }
     A.actualizarAhora = async function () { const b = $('aud-actualizar'); if (b) b.innerText = 'Actualizando…'; await A.refrescar(false); await A.procesarCola(); pintar(); };
@@ -4426,21 +4537,21 @@
       const bor = misBorradores(p.id), col = miCola(p.id);
       const inf = A.cache.informes.filter(i => i.proyectoId === p.id).sort((a, b) => (b.numero || 0) - (a.numero || 0));
       return cab(esc(p.nombre), esc(p.codigo), "C3AudApp.vista='lista';C3AudApp.pintar()")
-        + tarjeta(`<p style="font-size:14px;font-weight:800;color:#002060;margin:0 0 8px">Nuevo levantamiento · elige el tipo de equipo</p>
-          ${tpls.length ? tpls.map(t => `<button type="button" data-aud-tpl="${esc(t.id)}" onclick="C3AudApp.nuevo('${esc(p.id)}','${esc(t.id)}')" style="width:100%;text-align:left;margin-bottom:8px;padding:12px;border-radius:12px;border:1px solid #bfe6fa;background:#f0f9ff;display:flex;align-items:center;gap:10px">
-              <i class="fa-solid fa-clipboard-list" style="color:#0070C0;font-size:18px"></i><span style="flex:1"><b style="font-size:15px;color:#002060">${esc(t.tipoEquipo)}</b><br><span style="font-size:12px;color:#475569">${esc(t.nombre)} · ${t.preguntas.length} preguntas</span></span><i class="fa-solid fa-plus" style="color:#0070C0"></i></button>`).join('')
-            : '<p style="margin:0;font-size:13px;color:#64748b">Este proyecto aún no tiene plantillas asignadas.</p>'}`)
-        + (bor.length ? tarjeta(`<p style="font-size:14px;font-weight:800;color:#002060;margin:0 0 8px">En curso (${bor.length})</p>${bor.map(b => `<div data-aud-bor="${esc(b.id)}" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #f1f5f9">
-            <div style="flex:1;min-width:0"><b style="font-size:14px">${esc(b.tipoEquipo)}${b.numero ? ' · N° ' + esc(b.numero) : ''}</b>${b.correccion ? ' ' + chip('Corrección', '#fee2e2', '#991b1b') : ''}<br><span style="font-size:12px;color:#64748b">${esc(b.ubicacion || 'Sin ubicación')} · ${esc(fechaCl(b.actualizado))} ${esc(String(b.actualizado).slice(11, 16))}</span></div>
-            ${btnS('Continuar', `C3AudApp.continuar('${esc(b.id)}')`, 'aud-cont-' + esc(b.id))}<button type="button" onclick="C3AudApp.descartar('${esc(b.id)}')" aria-label="Descartar" style="width:40px;height:40px;border-radius:10px;border:1px solid #fecaca;background:#fff;color:#dc2626"><i class="fa-solid fa-trash"></i></button></div>`).join('')}`) : '')
-        + (col.length ? tarjeta(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><p style="font-size:14px;font-weight:800;color:#9a3412;margin:0">Por enviar (${col.length})</p>${btnS(A.enviando ? 'Enviando…' : 'Enviar ahora', 'C3AudApp.procesarCola()', 'aud-enviar-cola')}</div>
-            ${col.map(c => `<div style="padding:6px 0;border-top:1px solid #f1f5f9;font-size:13px"><b>${esc(c.record.tipoEquipo)}</b> · ${esc(c.record.area1.ubicacion)} ${c.estado === 'Enviando' ? chip('Enviando…', '#e0f2fe', '#075985') : ''}${c.error ? `<br><span style="color:#b91c1c">${esc(c.error)}</span>` : ''}</div>`).join('')}
-            <p style="font-size:12px;color:#64748b;margin:6px 0 0">Guardados en el teléfono. Se envían solos al tener señal.</p>`, 'border-color:#fed7aa') : '')
-        + vistaCroquisApp(p)
-        + tarjeta(`<p style="font-size:14px;font-weight:800;color:#002060;margin:0 0 4px">Mis informes enviados (${inf.length})</p>${inf.length ? inf.map(i => `<div data-aud-inf="${esc(i.id)}" style="padding:8px 0;border-top:1px solid #f1f5f9">
+        + tarjeta(`<p style="font-size:14px;font-weight:800;color:rgb(var(--c3-text));margin:0 0 8px">Nuevo levantamiento · elige el tipo de equipo</p>
+          ${tpls.length ? tpls.map(t => `<button type="button" data-aud-tpl="${esc(t.id)}" onclick="C3AudApp.nuevo('${esc(p.id)}','${esc(t.id)}')" style="width:100%;text-align:left;margin-bottom:8px;padding:12px;border-radius:12px;border:1px solid rgb(var(--c3-action)/.3);background:rgb(var(--c3-soft));display:flex;align-items:center;gap:10px">
+              <i class="fa-solid fa-clipboard-list" style="color:rgb(var(--c3-action));font-size:18px"></i><span style="flex:1"><b style="font-size:15px;color:rgb(var(--c3-text))">${esc(t.tipoEquipo)}</b><br><span style="font-size:12px;color:rgb(var(--c3-text2))">${esc(t.nombre)} · ${t.preguntas.length} preguntas</span></span><i class="fa-solid fa-plus" style="color:rgb(var(--c3-action))"></i></button>`).join('')
+            : '<p style="margin:0;font-size:13px;color:rgb(var(--c3-text2))">Este proyecto aún no tiene plantillas asignadas.</p>'}`)
+        + (bor.length ? tarjeta(`<p style="font-size:14px;font-weight:800;color:rgb(var(--c3-text));margin:0 0 8px">En curso (${bor.length})</p>${bor.map(b => `<div data-aud-bor="${esc(b.id)}" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgb(var(--c3-border))">
+            <div style="flex:1;min-width:0"><b style="font-size:14px">${esc(b.tipoEquipo)}${b.numero ? ' · N° ' + esc(b.numero) : ''}</b>${b.correccion ? ' ' + chip('Corrección', 'rgb(var(--c3-errbg))', 'rgb(var(--c3-errfg))') : ''}<br><span style="font-size:12px;color:rgb(var(--c3-text2))">${esc(b.ubicacion || 'Sin ubicación')} · ${esc(fechaCl(b.actualizado))} ${esc(String(b.actualizado).slice(11, 16))}</span></div>
+            ${btnS('Continuar', `C3AudApp.continuar('${esc(b.id)}')`, 'aud-cont-' + esc(b.id))}<button type="button" onclick="C3AudApp.descartar('${esc(b.id)}')" aria-label="Descartar" style="width:40px;height:40px;border-radius:10px;border:1px solid rgb(var(--c3-errfg)/.35);background:rgb(var(--c3-surface));color:rgb(var(--c3-errfg))"><i class="fa-solid fa-trash"></i></button></div>`).join('')}`) : '')
+        + (col.length ? tarjeta(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><p style="font-size:14px;font-weight:800;color:rgb(var(--c3-warnfg));margin:0">Por enviar (${col.length})</p>${btnS(A.enviando ? 'Enviando…' : 'Enviar ahora', 'C3AudApp.procesarCola()', 'aud-enviar-cola')}</div>
+            ${col.map(c => `<div style="padding:6px 0;border-top:1px solid rgb(var(--c3-border));font-size:13px"><b>${esc(c.record.tipoEquipo)}</b> · ${esc(c.record.area1.ubicacion)} ${c.estado === 'Enviando' ? chip('Enviando…', 'rgb(var(--c3-soft))', 'rgb(var(--c3-action))') : ''}${c.error ? `<br><span style="color:rgb(var(--c3-errfg))">${esc(c.error)}</span>` : ''}</div>`).join('')}
+            <p style="font-size:12px;color:rgb(var(--c3-text2));margin:6px 0 0">Guardados en el teléfono. Se envían solos al tener señal.</p>`, 'border-color:rgb(var(--c3-warnfg)/.35)') : '')
+        + (p.croquis ? vistaCroquisApp(p) : '') // Act. 50: solo técnicos con acceso al croquis
+        + tarjeta(`<p style="font-size:14px;font-weight:800;color:rgb(var(--c3-text));margin:0 0 4px">Mis informes enviados (${inf.length})</p>${inf.length ? inf.map(i => `<div data-aud-inf="${esc(i.id)}" style="padding:8px 0;border-top:1px solid rgb(var(--c3-border))">
             <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="font-size:14px">N° ${String(i.numero || '').padStart(3, '0')} · ${esc(i.tipoEquipo)}</b>${chipVisado(i.visado)}</div>
-            <span style="font-size:12px;color:#64748b">${esc(i.area1.ubicacion)}${i.area1.numero ? ' · Eq. ' + esc(i.area1.numero) : ''} · ${esc(fechaCl(i.fecha))}</span>
-            ${i.visado === 'Rechazado' ? `<div style="margin-top:6px;padding:8px;border-radius:10px;background:#fef2f2;color:#991b1b;font-size:13px"><b>Motivo:</b> ${esc(i.motivoRechazo || '')}</div>${btnS('<i class="fa-solid fa-pen"></i> Corregir', `C3AudApp.corregir('${esc(i.id)}')`, 'aud-corregir-' + esc(i.id), 'margin-top:6px;width:100%')}` : ''}</div>`).join('') : '<p style="margin:0;font-size:13px;color:#64748b">Aún no envías informes en este proyecto.</p>'}`);
+            <span style="font-size:12px;color:rgb(var(--c3-text2))">${esc(i.area1.ubicacion)}${i.area1.numero ? ' · Eq. ' + esc(i.area1.numero) : ''} · ${esc(fechaCl(i.fecha))}</span>
+            ${i.visado === 'Rechazado' ? `<div style="margin-top:6px;padding:8px;border-radius:10px;background:rgb(var(--c3-errbg));color:rgb(var(--c3-errfg));font-size:13px"><b>Motivo:</b> ${esc(i.motivoRechazo || '')}</div>${btnS('<i class="fa-solid fa-pen"></i> Corregir', `C3AudApp.corregir('${esc(i.id)}')`, 'aud-corregir-' + esc(i.id), 'margin-top:6px;width:100%')}` : ''}</div>`).join('') : '<p style="margin:0;font-size:13px;color:rgb(var(--c3-text2))">Aún no envías informes en este proyecto.</p>'}`);
     }
 
     /* ---------- formulario ---------- */
@@ -4496,57 +4607,57 @@
 
     function vistaForm() {
       const f = A.form, t = plantilla(f.plantillaId), p = proyecto(f.proyectoId) || {};
-      const inp = (ruta, label, val, extra) => `<label style="display:block;margin-bottom:10px"><span style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:3px">${label}</span>
-        <input value="${esc(val == null ? '' : val)}" oninput="C3AudApp.cambio('${ruta}', this.value)" ${extra || ''} style="width:100%;height:46px;border-radius:12px;border:1px solid #cbd5e1;padding:0 12px;font-size:15px;background:#fff"></label>`;
-      const pill = (on, txt, click, color) => `<button type="button" onclick="${click}" style="padding:10px 12px;border-radius:12px;border:1.5px solid ${on ? (color || '#0070C0') : '#cbd5e1'};background:${on ? (color || '#0070C0') : '#fff'};color:${on ? '#fff' : '#0f172a'};font-weight:700;font-size:14px;text-align:left">${txt}</button>`;
-      const titulo = s => `<p style="font-size:13px;font-weight:800;color:#0070C0;margin:0 0 10px;text-transform:uppercase;letter-spacing:.3px">${s}</p>`;
+      const inp = (ruta, label, val, extra) => `<label style="display:block;margin-bottom:10px"><span style="display:block;font-size:12px;font-weight:700;color:rgb(var(--c3-text2));margin-bottom:3px">${label}</span>
+        <input value="${esc(val == null ? '' : val)}" oninput="C3AudApp.cambio('${ruta}', this.value)" ${extra || ''} style="width:100%;height:46px;border-radius:12px;border:1px solid rgb(var(--c3-border));padding:0 12px;font-size:15px;background:rgb(var(--c3-surface))"></label>`;
+      const pill = (on, txt, click, color) => `<button type="button" onclick="${click}" style="padding:10px 12px;border-radius:12px;border:1.5px solid ${on ? (color || 'rgb(var(--c3-action))') : 'rgb(var(--c3-border))'};background:${on ? (color || 'rgb(var(--c3-action))') : '#fff'};color:${on ? '#fff' : 'rgb(var(--c3-text))'};font-weight:700;font-size:14px;text-align:left">${txt}</button>`;
+      const titulo = s => `<p style="font-size:13px;font-weight:800;color:rgb(var(--c3-action));margin:0 0 10px;text-transform:uppercase;letter-spacing:.3px">${s}</p>`;
       const preg = t.preguntas.map((q, i) => {
         const v = f.respuestas[q.id];
-        const obl = q.obligatoria !== false ? ' <span style="color:#dc2626">*</span>' : '';
+        const obl = q.obligatoria !== false ? ' <span style="color:rgb(var(--c3-errfg))">*</span>' : '';
         let cuerpo = '';
         if (q.tipo === 'alternativa') cuerpo = `<div style="display:grid;gap:6px">${(q.opciones || []).map(o => pill(v === o.texto, esc(o.texto), `C3AudApp.resp('${esc(q.id)}', ${JSON.stringify(o.texto).replace(/"/g, '&quot;')})`)).join('')}</div>`;
         else if (q.tipo === 'numerica') {
           const n = v === '' || v == null ? null : +String(v).replace(',', '.');
           const fuera = n != null && !isNaN(n) && ((q.min != null && n < q.min) || (q.max != null && n > q.max));
-          cuerpo = `<div style="display:flex;align-items:center;gap:8px"><input inputmode="decimal" data-aud-num="${esc(q.id)}" value="${esc(v || '')}" oninput="C3AudApp.form.respuestas['${esc(q.id)}']=this.value; C3AudApp.cambio('id', C3AudApp.form.id)" onchange="C3AudApp.cambio('id', C3AudApp.form.id, true)" style="flex:1;height:46px;border-radius:12px;border:1px solid ${fuera ? '#dc2626' : '#cbd5e1'};padding:0 12px;font-size:16px">
-            <span style="font-weight:700;color:#334155;min-width:36px">${esc(q.unidad || '')}</span></div>
-            ${q.min != null || q.max != null ? `<p style="font-size:12px;margin:4px 0 0;color:${fuera ? '#dc2626' : '#64748b'}">${fuera ? '⚠ Fuera del rango aceptable' : 'Rango aceptable'}: ${q.min != null ? q.min : '—'} a ${q.max != null ? q.max : '—'} ${esc(q.unidad || '')}</p>` : ''}`;
-        } else cuerpo = `<textarea rows="2" oninput="C3AudApp.form.respuestas['${esc(q.id)}']=this.value; C3AudApp.cambio('id', C3AudApp.form.id)" style="width:100%;border-radius:12px;border:1px solid #cbd5e1;padding:10px;font-size:15px">${esc(v || '')}</textarea>`;
-        return `<div data-aud-q="${esc(q.id)}" style="padding:12px 0;border-top:1px solid #f1f5f9"><p style="font-size:15px;font-weight:700;margin:0 0 8px">${i + 1}. ${esc(q.texto)}${obl}</p>${cuerpo}</div>`;
+          cuerpo = `<div style="display:flex;align-items:center;gap:8px"><input inputmode="decimal" data-aud-num="${esc(q.id)}" value="${esc(v || '')}" oninput="C3AudApp.form.respuestas['${esc(q.id)}']=this.value; C3AudApp.cambio('id', C3AudApp.form.id)" onchange="C3AudApp.cambio('id', C3AudApp.form.id, true)" style="flex:1;height:46px;border-radius:12px;border:1px solid ${fuera ? 'rgb(var(--c3-errfg))' : 'rgb(var(--c3-border))'};padding:0 12px;font-size:16px">
+            <span style="font-weight:700;color:rgb(var(--c3-text));min-width:36px">${esc(q.unidad || '')}</span></div>
+            ${q.min != null || q.max != null ? `<p style="font-size:12px;margin:4px 0 0;color:${fuera ? 'rgb(var(--c3-errfg))' : 'rgb(var(--c3-text2))'}">${fuera ? '⚠ Fuera del rango aceptable' : 'Rango aceptable'}: ${q.min != null ? q.min : '—'} a ${q.max != null ? q.max : '—'} ${esc(q.unidad || '')}</p>` : ''}`;
+        } else cuerpo = `<textarea rows="2" oninput="C3AudApp.form.respuestas['${esc(q.id)}']=this.value; C3AudApp.cambio('id', C3AudApp.form.id)" style="width:100%;border-radius:12px;border:1px solid rgb(var(--c3-border));padding:10px;font-size:15px">${esc(v || '')}</textarea>`;
+        return `<div data-aud-q="${esc(q.id)}" style="padding:12px 0;border-top:1px solid rgb(var(--c3-border))"><p style="font-size:15px;font-weight:700;margin:0 0 8px">${i + 1}. ${esc(q.texto)}${obl}</p>${cuerpo}</div>`;
       }).join('');
       const des = claseDesgaste(f.area3.desgaste);
       const fotosHtml = f.fotos.map((d, i) => `<div style="position:relative"><img src="${d}" alt="Foto ${i + 1}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px"><button type="button" onclick="C3AudApp.quitarFoto(${i})" aria-label="Quitar foto" style="position:absolute;top:4px;right:4px;width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff"><i class="fa-solid fa-xmark"></i></button></div>`).join('');
       return cab(esc(f.tipoEquipo), esc(p.codigo || '') + ' · ' + esc(p.nombre || ''), 'C3AudApp.salirForm()')
-        + (f.correccion ? tarjeta(`<p style="margin:0;font-size:13px;color:#991b1b"><b>Corrección pedida:</b> ${esc(f.motivoRechazo || '')}</p>`, 'background:#fef2f2;border-color:#fecaca') : '')
+        + (f.correccion ? tarjeta(`<p style="margin:0;font-size:13px;color:rgb(var(--c3-errfg))"><b>Corrección pedida:</b> ${esc(f.motivoRechazo || '')}</p>`, 'background:rgb(var(--c3-errbg));border-color:rgb(var(--c3-errfg)/.35)') : '')
         + tarjeta(titulo('Área 1 · Datos del equipo')
-          + inp('area1.ubicacion', 'Ubicación del equipo (área) <span style="color:#dc2626">*</span>', f.area1.ubicacion, 'id="aud-f-ubicacion" placeholder="Ej: Hall de embarque"')
+          + inp('area1.ubicacion', 'Ubicación del equipo (área) <span style="color:rgb(var(--c3-errfg))">*</span>', f.area1.ubicacion, 'id="aud-f-ubicacion" placeholder="Ej: Hall de embarque"')
           + `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${inp('area1.numero', 'N° de equipo', f.area1.numero, 'id="aud-f-numero"')}${inp('area1.marca', 'Marca', f.area1.marca, 'id="aud-f-marca"')}</div>`
           + `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${inp('area1.modelo', 'Modelo', f.area1.modelo)}${inp('area1.serie', 'N° de serie', f.area1.serie)}</div>`
           + `<div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;align-items:end">${inp('area1.capacidad', 'Capacidad', f.area1.capacidad, 'inputmode="decimal" id="aud-f-capacidad"')}
-              <label style="display:block;margin-bottom:10px"><span style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:3px">Unidad</span><select onchange="C3AudApp.cambio('area1.capUnidad', this.value)" style="width:100%;height:46px;border-radius:12px;border:1px solid #cbd5e1;padding:0 8px;font-size:15px;background:#fff">${['BTU/h', 'TR', 'kW', 'm³/h'].map(u => `<option ${f.area1.capUnidad === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label></div>`
-          + `<p style="font-size:12px;font-weight:700;color:#475569;margin:2px 0 6px">Foto de la placa (opcional)</p>
+              <label style="display:block;margin-bottom:10px"><span style="display:block;font-size:12px;font-weight:700;color:rgb(var(--c3-text2));margin-bottom:3px">Unidad</span><select onchange="C3AudApp.cambio('area1.capUnidad', this.value)" style="width:100%;height:46px;border-radius:12px;border:1px solid rgb(var(--c3-border));padding:0 8px;font-size:15px;background:rgb(var(--c3-surface))">${['BTU/h', 'TR', 'kW', 'm³/h'].map(u => `<option ${f.area1.capUnidad === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label></div>`
+          + `<p style="font-size:12px;font-weight:700;color:rgb(var(--c3-text2));margin:2px 0 6px">Foto de la placa (opcional)</p>
             ${f.placa ? `<div style="position:relative;width:50%"><img src="${f.placa}" alt="Placa" style="width:100%;border-radius:10px"><button type="button" onclick="C3AudApp.quitarFoto('placa')" aria-label="Quitar placa" style="position:absolute;top:4px;right:4px;width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff"><i class="fa-solid fa-xmark"></i></button></div>`
               : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><input type="file" accept="image/*" capture="environment" id="aud-placa-cam" onchange="C3AudApp.fotos(this, true)" style="display:none"><input type="file" accept="image/*" id="aud-placa-gal" onchange="C3AudApp.fotos(this, true)" style="display:none">
                 ${btnS('<i class="fa-solid fa-camera"></i> Cámara', "document.getElementById('aud-placa-cam').click()")}${btnS('<i class="fa-solid fa-image"></i> Galería', "document.getElementById('aud-placa-gal').click()")}</div>`}`)
         + tarjeta(titulo('Área 2 · ' + esc(t.nombre)) + preg)
         + tarjeta(titulo('Área 3 · Evaluación')
-          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Estado general <span style="color:#dc2626">*</span></p><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px">${pill(f.area3.estado === 'Operativo', '<i class="fa-solid fa-circle-check"></i> Operativo', "C3AudApp.cambio('area3.estado','Operativo',true)", '#16a34a')}${pill(f.area3.estado === 'Inoperativo', '<i class="fa-solid fa-circle-xmark"></i> Inoperativo', "C3AudApp.cambio('area3.estado','Inoperativo',true)", '#dc2626')}</div>`
-          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Desgaste estimado (%) <span style="color:#dc2626">*</span></p>
+          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Estado general <span style="color:rgb(var(--c3-errfg))">*</span></p><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px">${pill(f.area3.estado === 'Operativo', '<i class="fa-solid fa-circle-check"></i> Operativo', "C3AudApp.cambio('area3.estado','Operativo',true)", '#16a34a')}${pill(f.area3.estado === 'Inoperativo', '<i class="fa-solid fa-circle-xmark"></i> Inoperativo', "C3AudApp.cambio('area3.estado','Inoperativo',true)", 'rgb(var(--c3-errfg))')}</div>`
+          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Desgaste estimado (%) <span style="color:rgb(var(--c3-errfg))">*</span></p>
             <div style="display:flex;align-items:center;gap:10px"><input type="range" min="0" max="100" step="5" value="${f.area3.desgaste === '' ? 0 : esc(f.area3.desgaste)}" oninput="document.getElementById('aud-f-desgaste').value=this.value; C3AudApp.cambio('area3.desgaste', this.value)" onchange="C3AudApp.cambio('area3.desgaste', this.value, true)" style="flex:1">
-            <input id="aud-f-desgaste" inputmode="numeric" value="${esc(f.area3.desgaste)}" oninput="C3AudApp.cambio('area3.desgaste', this.value)" onchange="C3AudApp.cambio('area3.desgaste', this.value, true)" style="width:70px;height:44px;border-radius:12px;border:1px solid #cbd5e1;text-align:center;font-size:16px;font-weight:700"></div>
+            <input id="aud-f-desgaste" inputmode="numeric" value="${esc(f.area3.desgaste)}" oninput="C3AudApp.cambio('area3.desgaste', this.value)" onchange="C3AudApp.cambio('area3.desgaste', this.value, true)" style="width:70px;height:44px;border-radius:12px;border:1px solid rgb(var(--c3-border));text-align:center;font-size:16px;font-weight:700"></div>
             <p id="aud-f-clase" style="font-size:13px;font-weight:800;margin:4px 0 12px;color:${des[1]}">${f.area3.desgaste === '' ? 'Mueve la barra o escribe el %' : esc(des[0])}</p>`
           + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Vida útil estimada</p><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px">${VIDA.map(v => pill(f.area3.vidaUtil === v, esc(v), `C3AudApp.cambio('area3.vidaUtil', ${JSON.stringify(v).replace(/"/g, '&quot;')}, true)`)).join('')}</div>`
           + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">¿Requiere trabajo correctivo?</p><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">${pill(f.area3.correctivo === true, 'Sí', "C3AudApp.cambio('area3.correctivo', true, true)", '#ea580c')}${pill(f.area3.correctivo === false, 'No', "C3AudApp.cambio('area3.correctivo', false, true)")}</div>`
-          + (f.area3.correctivo ? `<textarea rows="3" placeholder="Detalle de componentes y trabajos (ej: cambio de bomba de condensado)" oninput="C3AudApp.cambio('area3.correctivoDetalle', this.value)" style="width:100%;border-radius:12px;border:1px solid #cbd5e1;padding:10px;font-size:15px;margin-bottom:12px">${esc(f.area3.correctivoDetalle)}</textarea>` : '')
-          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Observaciones / diagnóstico</p><textarea id="aud-f-obs" rows="4" oninput="C3AudApp.cambio('area3.observaciones', this.value)" style="width:100%;border-radius:12px;border:1px solid #cbd5e1;padding:10px;font-size:15px">${esc(f.area3.observaciones)}</textarea>`)
-        + tarjeta(titulo('Fotos del equipo (' + (f.fotos.length + f.fotosPrevias.length) + '/' + MAX_FOTOS + ') <span style="color:#dc2626">*</span>')
-          + (f.fotosPrevias.length ? `<div style="padding:8px;border-radius:10px;background:#f1f5f9;font-size:13px;margin-bottom:8px">${f.fotosPrevias.length} foto(s) ya enviadas: se mantienen. <button type="button" onclick="C3AudApp.quitarPrevias()" style="color:#dc2626;font-weight:700;text-decoration:underline">Quitarlas</button></div>` : '')
+          + (f.area3.correctivo ? `<textarea rows="3" placeholder="Detalle de componentes y trabajos (ej: cambio de bomba de condensado)" oninput="C3AudApp.cambio('area3.correctivoDetalle', this.value)" style="width:100%;border-radius:12px;border:1px solid rgb(var(--c3-border));padding:10px;font-size:15px;margin-bottom:12px">${esc(f.area3.correctivoDetalle)}</textarea>` : '')
+          + `<p style="font-size:14px;font-weight:700;margin:0 0 6px">Observaciones / diagnóstico</p><textarea id="aud-f-obs" rows="4" oninput="C3AudApp.cambio('area3.observaciones', this.value)" style="width:100%;border-radius:12px;border:1px solid rgb(var(--c3-border));padding:10px;font-size:15px">${esc(f.area3.observaciones)}</textarea>`)
+        + tarjeta(titulo('Fotos del equipo (' + (f.fotos.length + f.fotosPrevias.length) + '/' + MAX_FOTOS + ') <span style="color:rgb(var(--c3-errfg))">*</span>')
+          + (f.fotosPrevias.length ? `<div style="padding:8px;border-radius:10px;background:rgb(var(--c3-border));font-size:13px;margin-bottom:8px">${f.fotosPrevias.length} foto(s) ya enviadas: se mantienen. <button type="button" onclick="C3AudApp.quitarPrevias()" style="color:rgb(var(--c3-errfg));font-weight:700;text-decoration:underline">Quitarlas</button></div>` : '')
           + (fotosHtml ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px">${fotosHtml}</div>` : '')
           + `<input type="file" accept="image/*" capture="environment" id="aud-foto-cam" onchange="C3AudApp.fotos(this)" style="display:none"><input type="file" accept="image/*" multiple id="aud-foto-gal" onchange="C3AudApp.fotos(this)" style="display:none">
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${btnS('<i class="fa-solid fa-camera"></i> Cámara', "document.getElementById('aud-foto-cam').click()", 'aud-btn-cam')}${btnS('<i class="fa-solid fa-image"></i> Galería', "document.getElementById('aud-foto-gal').click()", 'aud-btn-gal')}</div>`)
         + `<div id="aud-f-errores"></div>`
         + btnP('<i class="fa-solid fa-paper-plane"></i> ' + (f.correccion ? 'Enviar corrección' : 'Enviar informe'), 'C3AudApp.enviar()', 'aud-enviar')
-        + `<button type="button" onclick="C3AudApp.salirForm()" style="width:100%;height:44px;margin-top:8px;border-radius:12px;border:1px solid #cbd5e1;background:#fff;font-weight:700;color:#334155">Guardar y seguir después</button>`;
+        + `<button type="button" onclick="C3AudApp.salirForm()" style="width:100%;height:44px;margin-top:8px;border-radius:12px;border:1px solid rgb(var(--c3-border));background:rgb(var(--c3-surface));font-weight:700;color:rgb(var(--c3-text))">Guardar y seguir después</button>`;
     }
     A.validar = function (f) {
       const t = plantilla(f.plantillaId), e = [];
@@ -4562,7 +4673,7 @@
       const f = A.form; if (!f) return;
       const e = A.validar(f);
       const box = $('aud-f-errores');
-      if (e.length) { if (box) { box.innerHTML = tarjeta(`<p style="margin:0 0 4px;font-weight:800;color:#991b1b">Falta completar:</p><ul style="margin:0;padding-left:18px;color:#991b1b;font-size:14px">${e.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`, 'border-color:#fecaca;background:#fef2f2'); box.scrollIntoView({ block: 'center' }); } return; }
+      if (e.length) { if (box) { box.innerHTML = tarjeta(`<p style="margin:0 0 4px;font-weight:800;color:rgb(var(--c3-errfg))">Falta completar:</p><ul style="margin:0;padding-left:18px;color:rgb(var(--c3-errfg));font-size:14px">${e.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`, 'border-color:rgb(var(--c3-errfg)/.35);background:rgb(var(--c3-errbg))'); box.scrollIntoView({ block: 'center' }); } return; }
       const t = plantilla(f.plantillaId);
       const record = { id: f.id, uid: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), proyectoId: f.proyectoId, plantillaId: f.plantillaId, tipoEquipo: f.tipoEquipo, fecha: f.fecha, creadoAt: f.creadoAt,
         area1: f.area1, area3: Object.assign({}, f.area3, { desgaste: +f.area3.desgaste }),
@@ -4590,10 +4701,21 @@
     }
     function vistaCroquisApp(p) {
       const l = listaCroquis(p.id);
-      return tarjeta(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><p style="font-size:14px;font-weight:800;color:#002060;margin:0">Croquis (${l.length})</p>${btnS('<i class="fa-solid fa-plus"></i> Nuevo', `C3AudApp.nuevoCroquis('${esc(p.id)}')`, 'aud-cq-nuevo')}</div>
-        ${l.length ? l.map(c => `<div data-aud-cq="${esc(c.id || c.clave)}" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #f1f5f9"><div style="flex:1;min-width:0"><b style="font-size:14px">${esc(c.nombre)}</b> ${c.pendiente ? chip('Por subir', '#ffedd5', '#9a3412') : ''}<br><span style="font-size:12px;color:#64748b">${c.nEq} equipo(s) · ${esc(fechaCl(c.modificadoAt))} ${esc(String(c.modificadoAt || '').slice(11, 16))} · ${esc((c.modificadoPor || {}).nombre || '')}</span></div>
-          ${btnS('Abrir', `C3AudApp.abrirCroquis('${esc(c.id || '')}','${esc(c.clave || '')}')`, 'aud-cq-abrir-' + esc(c.id || c.clave))}</div>`).join('') : '<p style="margin:0;font-size:13px;color:#64748b">Dibuja la planta por piso o sector y ubica los equipos, difusores, retornos y termostatos.</p>'}`);
+      return tarjeta(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><p style="font-size:14px;font-weight:800;color:rgb(var(--c3-text));margin:0">Croquis (${l.length})</p><div style="display:flex;gap:6px">${btnS('<i class="fa-solid fa-table-cells"></i> Hoja', `C3AudApp.hojaBlanco('${esc(p.id)}')`, 'aud-cq-hoja')}${btnS('<i class="fa-solid fa-plus"></i> Nuevo', `C3AudApp.nuevoCroquis('${esc(p.id)}')`, 'aud-cq-nuevo')}</div></div>
+        ${l.length ? l.map(c => `<div data-aud-cq="${esc(c.id || c.clave)}" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgb(var(--c3-border))"><div style="flex:1;min-width:0"><b style="font-size:14px">${esc(c.nombre)}</b> ${c.pendiente ? chip('Por subir', 'rgb(var(--c3-warnbg))', 'rgb(var(--c3-warnfg))') : ''}<br><span style="font-size:12px;color:rgb(var(--c3-text2))">${c.nEq} equipo(s) · ${esc(fechaCl(c.modificadoAt))} ${esc(String(c.modificadoAt || '').slice(11, 16))} · ${esc((c.modificadoPor || {}).nombre || '')}</span></div>
+          ${btnS('Abrir', `C3AudApp.abrirCroquis('${esc(c.id || '')}','${esc(c.clave || '')}')`, 'aud-cq-abrir-' + esc(c.id || c.clave))}</div>`).join('') : '<p style="margin:0;font-size:13px;color:rgb(var(--c3-text2))">Dibuja la planta por piso o sector y ubica los equipos, difusores, retornos y termostatos.</p>'}`);
     }
+    // Act. 50: hoja cuadriculada en blanco para imprimir y dibujar a mano
+    A.hojaBlanco = async function (pid) {
+      if (!window.jspdf) { showMobToast('No se pudo cargar el generador de PDF', 'warning'); return; }
+      try {
+        const p = proyecto(pid) || {};
+        const cv = await C3Croquis.hojaBlanco({ logo: 'logo-climatres-blanco.png', teñirLogo: true, subtitulo: p.nombre || '', codigo: p.codigo || '', pie: 'Climatres Ltda · RUT 77.652.580-4 · Merced 838 Of 91, Piso 9, Santiago', codigoDoc: 'C3.AUD-003' });
+        const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' });
+        doc.addImage(cv.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 297, 210);
+        doc.save(`${p.codigo || 'AUD'}_Hoja_Croquis_en_blanco.pdf`);
+      } catch (e) { showMobToast('No se pudo generar la hoja: ' + (e.message || e), 'warning'); }
+    };
     A.nuevoCroquis = function (pid) {
       const nombre = (prompt('Nombre del piso o sector (ej: Piso 1 · Terminal):', '') || '').trim(); if (!nombre) return;
       const clave = 'L-' + Date.now().toString(36);
@@ -4616,11 +4738,11 @@
       A.vista = 'croquis'; A.cqAbierto = e.clave;
       const p = proyecto(e.proyectoId) || {};
       sec().innerHTML = cab('Croquis', esc(p.codigo || '') + ' · ' + esc(p.nombre || ''), 'C3AudApp.cerrarCroquis()')
-        + `<input id="aud-cq-nombre" value="${esc(e.datos.nombre)}" oninput="C3AudApp.cqNombre(this.value)" style="width:100%;height:44px;border-radius:12px;border:1px solid #cbd5e1;padding:0 12px;font-size:15px;font-weight:700">
+        + `<input id="aud-cq-nombre" value="${esc(e.datos.nombre)}" oninput="C3AudApp.cqNombre(this.value)" style="width:100%;height:44px;border-radius:12px;border:1px solid rgb(var(--c3-border));padding:0 12px;font-size:15px;font-weight:700">
           <div style="display:flex;gap:6px;flex-wrap:wrap"><input type="file" accept="image/*" capture="environment" id="aud-cq-fcam" onchange="C3AudApp.cqFondo(this)" style="display:none"><input type="file" accept="image/*" id="aud-cq-fgal" onchange="C3AudApp.cqFondo(this)" style="display:none">
             ${btnS('<i class="fa-solid fa-camera"></i> Fondo', "document.getElementById('aud-cq-fcam').click()", 'aud-cq-fondo-cam')}${btnS('<i class="fa-solid fa-image"></i> Fondo galería', "document.getElementById('aud-cq-fgal').click()", 'aud-cq-fondo-gal')}${btnS('Quitar fondo', 'C3AudApp.cqQuitarFondo()')}${btnS('<i class="fa-solid fa-file-pdf"></i> PDF', 'C3AudApp.cqPdf()', 'aud-cq-pdf')}</div>
-          <p id="aud-cq-estado" style="font-size:12px;color:#64748b;margin:0">${e.pendiente ? 'Guardado en el teléfono · por subir' : 'Sincronizado'}</p><div id="aud-cq-editor"></div>
-          <button type="button" onclick="C3AudApp.cerrarCroquis()" style="width:100%;height:46px;border-radius:12px;background:#0070C0;color:#fff;font-weight:700;font-size:15px">Listo</button>`;
+          <p id="aud-cq-estado" style="font-size:12px;color:rgb(var(--c3-text2));margin:0">${e.pendiente ? 'Guardado en el teléfono · por subir' : 'Sincronizado'}</p><div id="aud-cq-editor"></div>
+          <button type="button" onclick="C3AudApp.cerrarCroquis()" style="width:100%;height:46px;border-radius:12px;background:rgb(var(--c3-action));color:#fff;font-weight:700;font-size:15px">Listo</button>`;
       A.cqInst = C3Croquis.montar($('aud-cq-editor'), e.datos, { compacto: true, alto: '58vh', fondoDataUrl: fondo, alCambiar: d => { const x = A.cq[A.cqAbierto]; if (!x) return; x.datos = Object.assign(d, { nombre: x.datos.nombre }); marcarCq(); } });
       window.scrollTo(0, 0);
     };
@@ -4643,16 +4765,12 @@
       const x = A.cq[A.cqAbierto]; if (!x) return;
       if (!window.jspdf) { showMobToast('No se pudo cargar el generador de PDF', 'warning'); return; }
       try {
-        const img = await C3Croquis.exportar(Object.assign({}, x.datos, A.cqInst.obtener()), A.cqInst.fondoDataUrl(), 2000);
         const p = proyecto(x.proyectoId) || {};
+        const d = Object.assign({}, x.datos, A.cqInst.obtener());
+        const cv = await C3Croquis.pagina(d, A.cqInst.fondoDataUrl(), { logo: 'logo-climatres-blanco.png', teñirLogo: true, subtitulo: `${p.nombre || ''} · ${d.nombre || x.datos.nombre || ''}`, codigo: p.codigo || '', revision: String(p.revision || 0).padStart(2, '0'), fecha: fechaCl(hoy()), pie: 'Climatres Ltda · RUT 77.652.580-4 · Merced 838 Of 91, Piso 9, Santiago', codigoDoc: 'C3.AUD-003' });
         const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' });
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(0, 32, 96); doc.text('CROQUIS DE UBICACIÓN DE EQUIPOS', 10, 12);
-        doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(51, 65, 85); doc.text(`${p.codigo || ''} · ${p.nombre || ''} · ${x.datos.nombre} · ${fechaCl(hoy())}`, 10, 18);
-        const dims = await new Promise(ok => { const i = new Image(); i.onload = () => ok([i.width, i.height]); i.src = img; });
-        const maxW = 277, maxH = 180, k = Math.min(maxW / dims[0], maxH / dims[1]);
-        doc.addImage(img, 'JPEG', 10, 22, dims[0] * k, dims[1] * k);
-        doc.setFontSize(7); doc.setTextColor(100, 116, 139); doc.text('Croquis referencial, sin escala. Ubicaciones aproximadas. Climatres · C3.AUD-003', 10, 205);
-        doc.save(`${p.codigo || 'AUD'}_Croquis_${String(x.datos.nombre).replace(/[^A-Za-z0-9]+/g, '_')}.pdf`);
+        doc.addImage(cv.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 297, 210);
+        doc.save(`${p.codigo || 'AUD'}_Croquis_${String(d.nombre || x.datos.nombre).replace(/[^A-Za-z0-9]+/g, '_')}.pdf`);
       } catch (e) { showMobToast('No se pudo generar el PDF: ' + (e.message || e), 'warning'); }
     };
     A.cerrarCroquis = function (silencioso) {
